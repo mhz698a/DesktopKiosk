@@ -194,6 +194,7 @@ HttpResponse SendHttpRequest(
     const std::string& method,
     const std::string& path,
     const std::string& body,
+    const std::string& requestId,
     const std::chrono::steady_clock::time_point& deadline)
 {
     HttpResponse result;
@@ -266,6 +267,20 @@ HttpResponse SendHttpRequest(
     request += "Accept: application/json\r\n";
     request += "Connection: close\r\n";
     request += "X-Kiosk-Name: " + WideToUtf8(GetComputerNameString()) + "\r\n";
+
+    // The same WebView request ID is reused for both center attempts. Restrict
+    // it to a safe header alphabet and length before adding it to HTTP.
+    const bool safeRequestId = !requestId.empty()
+        && requestId.size() <= 128
+        && std::all_of(requestId.begin(), requestId.end(), [](unsigned char ch)
+        {
+            return (ch >= 'A' && ch <= 'Z')
+                || (ch >= 'a' && ch <= 'z')
+                || (ch >= '0' && ch <= '9')
+                || ch == '_' || ch == '-';
+        });
+    if (safeRequestId)
+        request += "X-Request-ID: " + requestId + "\r\n";
 
     if (method == "POST")
     {
@@ -459,7 +474,12 @@ void ProcessCentralApiRequest(
         const auto attemptDeadline = now + remaining / attemptsRemaining;
         const std::string ip(configuredIps[index].begin(), configuredIps[index].end());
         apiResponse = SendHttpRequest(
-            ip, method.toStdString(), path.toStdString(), requestBody, attemptDeadline
+            ip,
+            method.toStdString(),
+            path.toStdString(),
+            requestBody,
+            requestId.toStdString(),
+            attemptDeadline
         );
 
         // A received HTTP response is authoritative. Do not replay a mutation
@@ -549,7 +569,7 @@ void SendKioskHeartbeat(int status, const std::wstring& timeString)
                 const std::string ip(configuredIp.begin(), configuredIp.end());
                 const auto deadline = std::chrono::steady_clock::now()
                     + std::chrono::milliseconds(kHeartbeatRequestTimeoutMs);
-                response = SendHttpRequest(ip, "POST", "/api/v1/health", body, deadline);
+                response = SendHttpRequest(ip, "POST", "/api/v1/health", body, {}, deadline);
                 if (response.received)
                     break;
             }
