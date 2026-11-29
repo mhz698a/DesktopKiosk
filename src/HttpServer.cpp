@@ -595,9 +595,9 @@ public:
             }
 
             const std::string responseBody =
-                "{\\"status\\":\\"accepted\\",\\"action\\":\\"receive\\",\\"primary_center_ip\\":\\""
-                + primaryIp + "\\",\\"secondary_center_ip\\":\\"" + secondaryIp
-                + "\\",\\"cluster_epoch\\\":" + std::to_string(requestedEpoch) + "}";
+                "{\"status\":\"accepted\",\"action\":\"receive\",\"primary_center_ip\":\""
+                + primaryIp + "\",\"secondary_center_ip\":\"" + secondaryIp
+                + "\",\"cluster_epoch\":" + std::to_string(requestedEpoch) + "}";
             SendResponse(client, BuildResponse(202, "Accepted", responseBody));
             // Notificar cada recepción guardada, incluso si la IP es idéntica a la anterior.
             if (handler)
