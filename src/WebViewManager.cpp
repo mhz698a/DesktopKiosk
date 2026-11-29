@@ -118,6 +118,25 @@ std::vector<std::wstring> ReadServerControlIps()
     return addresses;
 }
 
+DWORD ReadCenterEpoch()
+{
+    const DWORD requiredSize = GetEnvironmentVariableW(L"APPDATA", nullptr, 0);
+    if (requiredSize == 0)
+        return 0;
+
+    std::wstring appDataPath(requiredSize, L'\\0');
+    const DWORD copiedSize = GetEnvironmentVariableW(
+        L"APPDATA", appDataPath.data(), requiredSize
+    );
+    if (copiedSize == 0 || copiedSize >= requiredSize)
+        return 0;
+
+    appDataPath.resize(copiedSize);
+    const std::filesystem::path settingsFile =
+        std::filesystem::path(appDataPath) / L"DesktopKiosk" / L"settings.ini";
+    return GetPrivateProfileIntW(L"network", L"center_epoch", 0, settingsFile.c_str());
+}
+
 bool IsAllowedApiPath(const std::string& path)
 {
     if (path.rfind("/api/v1/", 0) != 0 || path.find("..") != std::string::npos)
@@ -195,6 +214,7 @@ HttpResponse SendHttpRequest(
     const std::string& path,
     const std::string& body,
     const std::string& requestId,
+    DWORD centerEpoch,
     const std::chrono::steady_clock::time_point& deadline)
 {
     HttpResponse result;
@@ -267,6 +287,7 @@ HttpResponse SendHttpRequest(
     request += "Accept: application/json\r\n";
     request += "Connection: close\r\n";
     request += "X-Kiosk-Name: " + WideToUtf8(GetComputerNameString()) + "\r\n";
+    request += "X-Center-Epoch: " + std::to_string(centerEpoch) + "\r\n";
 
     // The same WebView request ID is reused for both center attempts. Restrict
     // it to a safe header alphabet and length before adding it to HTTP.
@@ -397,6 +418,20 @@ HttpResponse SendHttpRequest(
     return result;
 }
 
+bool IsStaleCenterResponse(const HttpResponse& response)
+{
+    if (!response.received || response.status != 409)
+        return false;
+    QJsonParseError parseError{};
+    const QJsonDocument json = QJsonDocument::fromJson(
+        QByteArray::fromStdString(response.body), &parseError
+    );
+    return parseError.error == QJsonParseError::NoError
+        && json.isObject()
+        && json.object().value(QStringLiteral("error")).toString()
+            == QStringLiteral("center_epoch_stale");
+}
+
 QJsonObject BuildTransportError(
     const QString& requestId,
     const QString& code,
@@ -434,6 +469,7 @@ void ProcessCentralApiRequest(
     const QJsonObject& payload)
 {
     const std::vector<std::wstring> configuredIps = ReadServerControlIps();
+    const DWORD centerEpoch = ReadCenterEpoch();
     if (configuredIps.empty())
     {
         PostResponseToWebView(BuildTransportError(
@@ -479,12 +515,13 @@ void ProcessCentralApiRequest(
             path.toStdString(),
             requestBody,
             requestId.toStdString(),
+            centerEpoch,
             attemptDeadline
         );
 
-        // A received HTTP response is authoritative. Do not replay a mutation
-        // against the other node, because the first request may have committed.
-        if (apiResponse.received)
+        // A regular HTTP response is authoritative. Only the explicit stale
+        // authority response is safe to retry against the promoted secondary.
+        if (apiResponse.received && !IsStaleCenterResponse(apiResponse))
             break;
     }
     WSACleanup();
@@ -547,6 +584,7 @@ void SendKioskHeartbeat(int status, const std::wstring& timeString)
             } flightGuard;
 
             const std::vector<std::wstring> configuredIps = ReadServerControlIps();
+            const DWORD centerEpoch = ReadCenterEpoch();
             if (configuredIps.empty())
                 return;
 
@@ -569,8 +607,10 @@ void SendKioskHeartbeat(int status, const std::wstring& timeString)
                 const std::string ip(configuredIp.begin(), configuredIp.end());
                 const auto deadline = std::chrono::steady_clock::now()
                     + std::chrono::milliseconds(kHeartbeatRequestTimeoutMs);
-                response = SendHttpRequest(ip, "POST", "/api/v1/health", body, {}, deadline);
-                if (response.received)
+                response = SendHttpRequest(
+                    ip, "POST", "/api/v1/health", body, {}, centerEpoch, deadline
+                );
+                if (response.received && !IsStaleCenterResponse(response))
                     break;
             }
             WSACleanup();
