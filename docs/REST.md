@@ -106,31 +106,34 @@ La ventana principal se crea como `WS_POPUP` y se ajusta al rectángulo del moni
 Ante `WM_DISPLAYCHANGE` o `WM_DPICHANGED`, la aplicación vuelve a calcular el rectángulo del monitor y reaplica la configuración de pantalla completa para mantener el kiosco ajustado a la configuración actual de pantalla.
 
 
-## Registrar o actualizar la IP del servidor central
+## Registrar o actualizar las direcciones de ambos centros
 
-Enviar un POST a **http://<IP_DEL_CLIENTE>:7085/api/kiosk/receive** con el encabezado Content-Type: application/json y el token Bearer `UAQinformatizacion7085`. El cuerpo tiene esta estructura:
+DesktopKioskCenter envía un POST a **http://<IP_DEL_KIOSCO>:7085/api/kiosk/receive** con el encabezado Content-Type: application/json y el token Bearer `UAQinformatizacion7085`. El cuerpo admite las dos direcciones:
 
 ~~~json
 {
   "action": "receive",
   "data": {
-    "server_control_ip": "192.168.1.10"
+    "primary_center_ip": "192.168.1.10",
+    "secondary_center_ip": "192.168.1.11"
   }
 }
 ~~~
 
-El cliente valida que server_control_ip sea una dirección IPv4. Cada petición válida sobrescribe el valor anterior en:
+`primary_center_ip` es obligatorio y debe ser una dirección IPv4. `secondary_center_ip` es opcional; cuando se envía vacío, se elimina cualquier dirección secundaria anterior. Para compatibilidad con versiones anteriores, el cliente también acepta `server_control_ip` como alias de la dirección principal.
 
-**%APPDATA%\DesktopKiosk\settings.ini**
-
-Si el directorio o el archivo no existen, se crean. El valor se guarda bajo la sección [network] y la clave server_control_ip:
+Las direcciones se guardan en **%APPDATA%\\DesktopKiosk\\settings.ini**:
 
 ~~~ini
 [network]
+primary_center_ip=192.168.1.10
+secondary_center_ip=192.168.1.11
 server_control_ip=192.168.1.10
 ~~~
 
-Cada recepción válida que se guarda correctamente genera un diálogo de confirmación en WebView2, incluso si la IP recibida es igual a la que ya estaba configurada. Una respuesta 202 Accepted confirma que el valor se guardó. Un JSON o una IP inválidos producen 400 Bad Request; un fallo al escribir el archivo produce 500 Internal Server Error; un token incorrecto produce 401 Unauthorized.
+La clave antigua `server_control_ip` permanece alineada con el principal para que las versiones anteriores de DesktopKiosk sigan encontrando la dirección conocida. Las versiones nuevas utilizan primero `primary_center_ip` y después `secondary_center_ip`; si no encuentran la clave nueva del principal, recurren a `server_control_ip`.
+
+Cada recepción válida genera un diálogo de confirmación en WebView2. Una respuesta 202 Accepted confirma que ambas direcciones se guardaron. Direcciones inválidas producen 400 Bad Request; un fallo al escribir el archivo produce 500 Internal Server Error; un token incorrecto produce 401 Unauthorized.
 
 Ejemplo desde PowerShell:
 
@@ -141,7 +144,10 @@ $headers = @{
 }
 $body = @{
     action = "receive"
-    data = @{ server_control_ip = "192.168.1.10" }
+    data = @{
+        primary_center_ip = "192.168.1.10"
+        secondary_center_ip = "192.168.1.11"
+    }
 } | ConvertTo-Json -Depth 3
 
 Invoke-RestMethod -Method POST -Uri "http://127.0.0.1:7085/api/kiosk/receive" -Headers $headers -Body $body
@@ -157,6 +163,14 @@ api_token=UAQinformatizacion7085
 ~~~
 
 El token es común para todas las instalaciones de esta versión y no debe considerarse un secreto fuerte. El instalador debe limitar el puerto 7085 en el Firewall de Windows a los equipos autorizados.
+
+## Comunicación con dos DesktopKioskCenter
+
+El kiosco puede almacenar la dirección IPv4 del centro principal y la del centro secundario. Para login, registro y consulta de catálogos, intenta primero el principal; si no puede establecer una conexión TCP, intenta el secundario. Si recibe una respuesta HTTP del primer centro, esa respuesta se considera definitiva y la misma mutación no se vuelve a enviar al otro nodo, evitando duplicar registros cuando el primer centro sí procesó la operación.
+
+El heartbeat utiliza el mismo orden de direcciones. Cada intento se realiza en segundo plano y no bloquea la interfaz del kiosco. La recuperación de transporte no promueve automáticamente una réplica: para que el segundo centro acepte escrituras directas, un administrador debe completar primero la promoción controlada en DesktopKioskCenter.
+
+Las dos direcciones se distribuyen desde **Equipos > Enviar IP a todas las PCs** o desde el editor de un equipo. El centro principal obtiene la dirección secundaria del emparejamiento; la réplica conoce la dirección principal desde su configuración local.
 
 ## Comunicación con DesktopKioskCenter
 
