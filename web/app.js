@@ -453,7 +453,7 @@ function showConfirmModal(message) {
 }
 
 // WebView2 entrega la petición a C++; C++ devuelve el resultado por el mismo canal.
-// C++ may spend 19 seconds on the primary and up to 6 seconds on a promoted secondary.
+// C++ may spend 19 seconds on this kiosk's preferred center and up to 6 seconds on its linked alternate.
 const CENTRAL_REQUEST_TIMEOUT_MS = 28000;
 const pendingCentralRequests = new Map();
 let centralRequestSequence = 0;
