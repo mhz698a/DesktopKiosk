@@ -176,7 +176,7 @@ Las consultas GET de catálogos y los heartbeats son operaciones repetibles. Si 
 
 Las direcciones se distribuyen desde **Equipos > Enviar direcciones de los centros a todas las PCs** o desde el editor del kiosco. En cada Centro, la dirección local se envía como preferida y la del centro vinculado como alternativa. El cliente conserva `server_control_ip` como clave heredada en `settings.ini`.
 
-El tiempo máximo para login y registros permite hasta **19 segundos** para el centro preferido y hasta **6 segundos** para la alternativa cuando el envío al primero no se completó. WebView2 mantiene un timeout total de **28 segundos**. La regla evita repetir una operación que pudo haberse confirmado en la base de datos del primer centro.
+Los límites exactos de espera y las reglas de reintento están detallados en [Tiempo de espera y reintentos entre centros](#tiempo-de-espera-y-reintentos-entre-centros).
 
 ## Comunicación con DesktopKioskCenter
 
