@@ -50,8 +50,8 @@ std::atomic<bool> g_heartbeatInFlight{false};
 struct HttpResponse
 {
     bool received = false;
-    // True only while the complete request has not been sent. Retrying a
-    // fully-sent mutation after a lost response could duplicate its effects.
+    // Safe to send the request to another center when no response arrives.
+    // Registration/login mutations become unsafe once their full request is sent.
     bool retrySafe = true;
     int status = 0;
     std::string body;
@@ -322,9 +322,9 @@ HttpResponse SendHttpRequest(
         sent += static_cast<size_t>(sendResult);
     }
 
-    // The full request is now on the socket. The remote center may have
-    // committed it even when its response is lost, so do not retry elsewhere.
-    result.retrySafe = false;
+    // A full registration/login request may already have been committed.
+    // GET requests and heartbeat upserts are safe to repeat at the alternate.
+    result.retrySafe = method == "GET" || path == "/api/v1/health";
 
     std::string response;
     bool hasContentLength = false;
