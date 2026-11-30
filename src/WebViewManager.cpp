@@ -397,10 +397,10 @@ HttpResponse SendHttpRequest(
     std::string version;
     statusLine >> version >> result.status;
     if (version.rfind("HTTP/", 0) != 0 || result.status < 100 || result.status > 599)
-        return HttpResponse{};
+        return result;
 
     if (hasContentLength && response.size() < expectedSize)
-        return HttpResponse{};
+        return result;
 
     result.body = response.substr(headerEnd + 4);
     result.received = true;
@@ -563,7 +563,7 @@ void SendKioskHeartbeat(int status, const std::wstring& timeString)
             } flightGuard;
 
             const std::vector<std::wstring> configuredIps = ReadServerControlIps();
-                    if (configuredIps.empty())
+            if (configuredIps.empty())
                 return;
 
             WSADATA wsaData{};
