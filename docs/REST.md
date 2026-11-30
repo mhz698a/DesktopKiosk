@@ -247,4 +247,4 @@ En la pantalla de inicio de sesión, el usuario `%admin7085%` con contraseña `.
 
 ## Tiempo de espera entre centros
 
-Cuando hay dos direcciones configuradas, el cliente concede al centro principal sus **19 segundos completos** para contestar. La presencia de una dirección secundaria ya no divide ese tiempo. Si el principal no responde a nivel de transporte, o informa que su generación de autoridad quedó obsoleta, el cliente intenta el centro secundario con una ventana independiente de hasta **6 segundos**. Una respuesta HTTP normal del principal, incluidos errores de validación o almacenamiento, es autoritativa y no provoca un segundo POST.
+Para login y registro, el cliente concede hasta **19 segundos** a la dirección preferida. Si no pudo completar el envío al primer centro, usa hasta **6 segundos** para el alternativo. Si el POST completo ya se envió y no llega confirmación, no repite el registro y muestra el resultado como indeterminado. Las consultas GET y los heartbeats pueden intentar la alternativa cuando no reciben respuesta, porque son operaciones repetibles. WebView2 mantiene un timeout total de **28 segundos**.
