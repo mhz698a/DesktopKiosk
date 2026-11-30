@@ -50,6 +50,9 @@ std::atomic<bool> g_heartbeatInFlight{false};
 struct HttpResponse
 {
     bool received = false;
+    // True only while the complete request has not been sent. Retrying a
+    // fully-sent mutation after a lost response could duplicate its effects.
+    bool retrySafe = true;
     int status = 0;
     std::string body;
 };
@@ -65,7 +68,7 @@ std::vector<std::wstring> ReadServerControlIps()
     if (requiredSize == 0)
         return {};
 
-    std::wstring appDataPath(requiredSize, L'\\0');
+    std::wstring appDataPath(requiredSize, L'\0');
     const DWORD copiedSize = GetEnvironmentVariableW(
         L"APPDATA",
         appDataPath.data(),
@@ -95,17 +98,14 @@ std::vector<std::wstring> ReadServerControlIps()
         static_cast<DWORD>(sizeof(legacyIp) / sizeof(legacyIp[0])), settingsFile.c_str()
     );
 
-    if (primaryIp[0] == L'\\0')
-        wcscpy_s(primaryIp, legacyIp);
-
     std::vector<std::wstring> addresses;
     const auto appendValid = [&addresses](const wchar_t* value)
     {
         std::wstring candidate(value ? value : L"");
-        const size_t first = candidate.find_first_not_of(L" \\t\\r\\n");
+        const size_t first = candidate.find_first_not_of(L" \t\r\n");
         if (first == std::wstring::npos)
             return;
-        const size_t last = candidate.find_last_not_of(L" \\t\\r\\n");
+        const size_t last = candidate.find_last_not_of(L" \t\r\n");
         candidate = candidate.substr(first, last - first + 1);
 
         const std::string ascii(candidate.begin(), candidate.end());
@@ -117,28 +117,12 @@ std::vector<std::wstring> ReadServerControlIps()
     };
 
     appendValid(primaryIp);
+    if (addresses.empty())
+        appendValid(legacyIp);
     appendValid(secondaryIp);
     return addresses;
 }
 
-DWORD ReadCenterEpoch()
-{
-    const DWORD requiredSize = GetEnvironmentVariableW(L"APPDATA", nullptr, 0);
-    if (requiredSize == 0)
-        return 0;
-
-    std::wstring appDataPath(requiredSize, L'\\0');
-    const DWORD copiedSize = GetEnvironmentVariableW(
-        L"APPDATA", appDataPath.data(), requiredSize
-    );
-    if (copiedSize == 0 || copiedSize >= requiredSize)
-        return 0;
-
-    appDataPath.resize(copiedSize);
-    const std::filesystem::path settingsFile =
-        std::filesystem::path(appDataPath) / L"DesktopKiosk" / L"settings.ini";
-    return GetPrivateProfileIntW(L"network", L"center_epoch", 0, settingsFile.c_str());
-}
 
 bool IsAllowedApiPath(const std::string& path)
 {
@@ -217,7 +201,6 @@ HttpResponse SendHttpRequest(
     const std::string& path,
     const std::string& body,
     const std::string& requestId,
-    DWORD centerEpoch,
     const std::chrono::steady_clock::time_point& deadline)
 {
     HttpResponse result;
@@ -290,7 +273,6 @@ HttpResponse SendHttpRequest(
     request += "Accept: application/json\r\n";
     request += "Connection: close\r\n";
     request += "X-Kiosk-Name: " + WideToUtf8(GetComputerNameString()) + "\r\n";
-    request += "X-Center-Epoch: " + std::to_string(centerEpoch) + "\r\n";
 
     // The same WebView request ID is reused for both center attempts. Restrict
     // it to a safe header alphabet and length before adding it to HTTP.
@@ -339,6 +321,10 @@ HttpResponse SendHttpRequest(
 
         sent += static_cast<size_t>(sendResult);
     }
+
+    // The full request is now on the socket. The remote center may have
+    // committed it even when its response is lost, so do not retry elsewhere.
+    result.retrySafe = false;
 
     std::string response;
     bool hasContentLength = false;
@@ -421,19 +407,6 @@ HttpResponse SendHttpRequest(
     return result;
 }
 
-bool IsStaleCenterResponse(const HttpResponse& response)
-{
-    if (!response.received || response.status != 409)
-        return false;
-    QJsonParseError parseError{};
-    const QJsonDocument json = QJsonDocument::fromJson(
-        QByteArray::fromStdString(response.body), &parseError
-    );
-    return parseError.error == QJsonParseError::NoError
-        && json.isObject()
-        && json.object().value(QStringLiteral("error")).toString()
-            == QStringLiteral("center_epoch_stale");
-}
 
 QJsonObject BuildTransportError(
     const QString& requestId,
@@ -472,7 +445,6 @@ void ProcessCentralApiRequest(
     const QJsonObject& payload)
 {
     const std::vector<std::wstring> configuredIps = ReadServerControlIps();
-    const DWORD centerEpoch = ReadCenterEpoch();
     if (configuredIps.empty())
     {
         PostResponseToWebView(BuildTransportError(
@@ -503,10 +475,9 @@ void ProcessCentralApiRequest(
     {
         const std::string ip(configuredIps[index].begin(), configuredIps[index].end());
 
-        // PC1 (the configured primary) always receives the full 19-second
-        // window. A powered-off PC2 must not reduce the time allowed to save
-        // on PC1. Only after a transport failure or an explicit stale-epoch
-        // response do we try the secondary, with its own bounded window.
+        // The preferred center gets its full response window. The alternate
+        // is tried only when the request could not be fully sent to the first
+        // center; never replay a possibly committed registration.
         const DWORD attemptTimeout = index == 0
             ? kCentralRequestTimeoutMs
             : kSecondaryRequestTimeoutMs;
@@ -519,14 +490,12 @@ void ProcessCentralApiRequest(
             path.toStdString(),
             requestBody,
             requestId.toStdString(),
-            centerEpoch,
             attemptDeadline
         );
 
-        // A regular HTTP response (including a validation or storage error)
-        // is authoritative. The secondary is only tried after a transport
-        // failure or an explicit stale-authority response from the primary.
-        if (apiResponse.received && !IsStaleCenterResponse(apiResponse))
+        // Any complete HTTP response is final, including application errors.
+        // A failed send is retryable only if the complete request was not sent.
+        if (apiResponse.received || !apiResponse.retrySafe)
             break;
     }
     WSACleanup();
@@ -534,10 +503,15 @@ void ProcessCentralApiRequest(
 
     if (!apiResponse.received)
     {
+        const bool outcomeUnknown = !apiResponse.retrySafe;
         PostResponseToWebView(BuildTransportError(
             requestId,
-            QStringLiteral("central_server_unavailable"),
-            QStringLiteral("No se encontro el servidor central, contacte con el administrador de este equipo")
+            outcomeUnknown
+                ? QStringLiteral("central_server_unconfirmed")
+                : QStringLiteral("central_server_unavailable"),
+            outcomeUnknown
+                ? QStringLiteral("La solicitud se envió al centro, pero no se recibió confirmación. El resultado es indeterminado; comprueba si el registro se guardó antes de repetirlo.")
+                : QStringLiteral("No fue posible conectar con ninguno de los centros configurados. Contacta al administrador de este equipo.")
         ));
         return;
     }
@@ -589,8 +563,7 @@ void SendKioskHeartbeat(int status, const std::wstring& timeString)
             } flightGuard;
 
             const std::vector<std::wstring> configuredIps = ReadServerControlIps();
-            const DWORD centerEpoch = ReadCenterEpoch();
-            if (configuredIps.empty())
+                    if (configuredIps.empty())
                 return;
 
             WSADATA wsaData{};
@@ -613,9 +586,9 @@ void SendKioskHeartbeat(int status, const std::wstring& timeString)
                 const auto deadline = std::chrono::steady_clock::now()
                     + std::chrono::milliseconds(kHeartbeatRequestTimeoutMs);
                 response = SendHttpRequest(
-                    ip, "POST", "/api/v1/health", body, {}, centerEpoch, deadline
+                    ip, "POST", "/api/v1/health", body, {}, deadline
                 );
-                if (response.received && !IsStaleCenterResponse(response))
+                if (response.received || !response.retrySafe)
                     break;
             }
             WSACleanup();
