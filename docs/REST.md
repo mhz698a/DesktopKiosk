@@ -108,7 +108,7 @@ Ante `WM_DISPLAYCHANGE` o `WM_DPICHANGED`, la aplicación vuelve a calcular el r
 
 ## Registrar o actualizar las direcciones de ambos centros
 
-DesktopKioskCenter envía un POST a **http://<IP_DEL_KIOSCO>:7085/api/kiosk/receive** con el encabezado Content-Type: application/json y el token Bearer `UAQinformatizacion7085`. El cuerpo admite las dos direcciones:
+DesktopKioskCenter envía un POST a **http://<IP_DEL_KIOSCO>:7085/api/kiosk/receive** con el encabezado Content-Type: application/json y el token Bearer `UAQinformatizacion7085`. El cuerpo contiene la dirección de este centro (preferida) y la del otro centro (alternativa):
 
 ~~~json
 {
@@ -116,12 +116,14 @@ DesktopKioskCenter envía un POST a **http://<IP_DEL_KIOSCO>:7085/api/kiosk/rece
   "data": {
     "primary_center_ip": "192.168.1.10",
     "secondary_center_ip": "192.168.1.11",
-    "cluster_epoch": 2
+    "server_control_ip": "192.168.1.10"
   }
 }
 ~~~
 
-`primary_center_ip` es obligatorio y debe ser una dirección IPv4. `secondary_center_ip` es opcional; cuando se envía vacío, se elimina cualquier dirección secundaria anterior. Para compatibilidad con versiones anteriores, el cliente también acepta `server_control_ip` como alias de la dirección principal.
+En este contrato, `primary_center_ip` significa **dirección preferida**, no autoridad única. Cada DesktopKioskCenter distribuye su propia IP como preferida y la IP del centro vinculado como alternativa. Así, los kioscos gestionados desde cualquiera de los dos centros intentan primero el equipo que tienen más cerca y mantienen la dirección del otro como respaldo de conectividad.
+
+`secondary_center_ip` es opcional; cuando se envía vacío, se elimina cualquier dirección alternativa anterior. `server_control_ip` se mantiene como alias heredado de la dirección preferida para que instalaciones de DesktopKiosk anteriores puedan seguir conectándose.
 
 Las direcciones se guardan en **%APPDATA%\\DesktopKiosk\\settings.ini**:
 
@@ -130,12 +132,9 @@ Las direcciones se guardan en **%APPDATA%\\DesktopKiosk\\settings.ini**:
 primary_center_ip=192.168.1.10
 secondary_center_ip=192.168.1.11
 server_control_ip=192.168.1.10
-center_epoch=2
 ~~~
 
-La clave antigua `server_control_ip` permanece alineada con el principal para que las versiones anteriores de DesktopKiosk sigan encontrando la dirección conocida. Las versiones nuevas utilizan primero `primary_center_ip` y después `secondary_center_ip`; si no encuentran la clave nueva del principal, recurren a `server_control_ip`. `center_epoch` guarda la generación de autoridad más reciente que recibió el kiosco.
-
-El campo opcional `cluster_epoch` debe ser un entero no negativo. Una configuración válida actualiza las IP y la generación en `settings.ini`. Una configuración antigua (sin generación o con un valor menor que el ya guardado) se rechaza con HTTP 409 y `error=stale_center_configuration`; así una computadora que conserve el rol anterior no puede sobrescribir la configuración más nueva. Direcciones inválidas producen 400 Bad Request; un fallo al escribir el archivo produce 500 Internal Server Error; un token incorrecto produce 401 Unauthorized.
+El campo histórico opcional `cluster_epoch` puede venir en el payload de versiones anteriores del Centro. El cliente actualizado lo ignora: ambos centros emparejados son escritores locales y no existe una autoridad de escritura que deba validarse por generación. Las direcciones se validan como IPv4; las direcciones inválidas producen 400 Bad Request, un fallo al escribir el archivo produce 500 Internal Server Error y un token incorrecto produce 401 Unauthorized.
 
 Ejemplo desde PowerShell:
 
@@ -149,6 +148,7 @@ $body = @{
     data = @{
         primary_center_ip = "192.168.1.10"
         secondary_center_ip = "192.168.1.11"
+        server_control_ip = "192.168.1.10"
     }
 } | ConvertTo-Json -Depth 3
 
@@ -168,11 +168,15 @@ El token es común para todas las instalaciones de esta versión y no debe consi
 
 ## Comunicación con dos DesktopKioskCenter
 
-El kiosco puede almacenar la dirección IPv4 del centro principal, la del centro secundario y la generación de autoridad más reciente (`center_epoch`). Para login, registro y consulta de catálogos, intenta primero el principal e incluye `X-Center-Epoch` en la solicitud. Si el centro devuelve el HTTP 409 específico `error=center_epoch_stale`, significa que ese servidor pertenece a una generación anterior y el kiosco intenta el siguiente centro. Una respuesta HTTP normal, incluso un 4xx o 5xx de la aplicación, es definitiva: la misma mutación no se reenvía, evitando duplicar registros cuando el primer centro sí procesó la operación.
+El cliente admite dos direcciones independientes: una preferida y otra alternativa. No las interpreta como principal y réplica, no solicita promociones y no usa una generación de autoridad. Los dos DesktopKioskCenter emparejados pueden guardar registros localmente; la sincronización entre centros es responsabilidad de DesktopKioskCenter.
 
-El heartbeat utiliza el mismo orden y la misma regla de generación. Cada intento se realiza en segundo plano y no bloquea la interfaz del kiosco. Un fallo de conectividad no promueve automáticamente una réplica; un administrador debe completar primero la promoción manual en DesktopKioskCenter y después distribuir las nuevas direcciones y la generación.
+Para login, registros y consultas de catálogos, DesktopKiosk intenta primero la dirección preferida. Solo recurre a la dirección alternativa cuando no pudo completar el envío de la petición HTTP al primer centro. Si el envío completo terminó pero la respuesta se pierde, el resultado queda **sin confirmar**: el cliente no repite el POST en el otro centro porque el primer servidor podría haber guardado el registro. En ese caso informa que se debe comprobar el resultado antes de volver a registrar. Cualquier respuesta HTTP completa, incluso un error 4xx o 5xx, se considera respuesta final y tampoco provoca un segundo POST.
 
-Las direcciones y la generación se distribuyen desde **Equipos > Enviar IP a todas las PCs** o desde el editor de un equipo. El principal envía su propia IP como principal y la IP emparejada como secundaria. Después de una promoción temporal, la réplica promovida se anuncia como principal, la dirección del antiguo principal queda como secundaria y la generación aumenta.
+El heartbeat utiliza el mismo orden y la misma regla conservadora en segundo plano. Cada centro se consulta por su propia IP; si el preferido no acepta la conexión, el cliente intenta la alternativa. No se cambia la configuración por fallos temporales ni se promueve un nodo.
+
+Las direcciones se distribuyen desde **Equipos > Enviar direcciones de los centros a todas las PCs** o desde el editor del kiosco. En cada Centro, la dirección local se envía como preferida y la del centro vinculado como alternativa. El cliente conserva `server_control_ip` como clave heredada en `settings.ini`.
+
+El tiempo máximo para login y registros permite hasta **19 segundos** para el centro preferido y hasta **6 segundos** para la alternativa cuando el envío al primero no se completó. WebView2 mantiene un timeout total de **28 segundos**. La regla evita repetir una operación que pudo haberse confirmado en la base de datos del primer centro.
 
 ## Comunicación con DesktopKioskCenter
 
