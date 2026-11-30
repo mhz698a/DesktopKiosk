@@ -1,6 +1,6 @@
 # DesktopKiosk
 
-DesktopKiosk es una aplicación de kiosco para Windows diseñada para restringir el uso del equipo a una interfaz segura y controlada. La aplicación muestra un panel web de acceso, gestiona el bloqueo/desbloqueo del sistema, supervisa la inactividad, y se comunica con un servidor central para autenticación, registro y monitoreo.
+DesktopKiosk es una aplicación de kiosco para Windows diseñada para restringir el uso del equipo a una interfaz segura y controlada. Muestra un panel web de acceso, gestiona el bloqueo/desbloqueo del sistema, supervisa la inactividad y se comunica con DesktopKioskCenter para autenticación, registro y monitoreo. Puede conectarse a dos centros emparejados en modo activo-activo.
 
 ## Características
 
@@ -8,7 +8,9 @@ DesktopKiosk es una aplicación de kiosco para Windows diseñada para restringir
 - Bloqueo de accesos no autorizados y atajos del sistema
 - Interfaz web integrada con HTML, CSS y JavaScript
 - Soporte para login y registro de usuarios
-- Comunicación vía REST API en el puerto 7085
+- Comunicación REST en el puerto 7085 con uno o dos DesktopKioskCenter
+- Dirección preferida y dirección alternativa para mantener la conexión si un centro no está disponible
+- Compatibilidad con la clave de configuración heredada `server_control_ip`
 - Monitoreo de inactividad con advertencias y bloqueo automático
 - Integración con WebView2 para renderizado de la interfaz
 - Control remoto de apagado/reinicio del equipo
@@ -126,6 +128,27 @@ Durante la ejecución, la app:
 - monitoriza la inactividad
 - comunica el estado del equipo a un servidor central
 
+## Conexión con dos DesktopKioskCenter
+
+DesktopKiosk admite dos direcciones IPv4: una **preferida** y otra **alternativa**. No asigna autoridad a ninguno de los centros. Ambos DesktopKioskCenter emparejados aceptan registros en sus propias bases SQLite, incluso cuando el otro está desconectado; la sincronización bidireccional ocurre entre los centros cuando se recupera la comunicación.
+
+Cada Centro distribuye su propia IP como preferida y la IP del centro vinculado como alternativa desde **Equipos > Enviar direcciones de los centros a todas las PCs**. El kiosco guarda ambas direcciones en:
+
+```ini
+%APPDATA%\DesktopKiosk\settings.ini
+
+[network]
+primary_center_ip=192.168.1.10
+secondary_center_ip=192.168.1.11
+server_control_ip=192.168.1.10
+```
+
+En este contrato, `primary_center_ip` significa dirección preferida, no autoridad principal. `server_control_ip` se conserva como alias para instalaciones y ejecutables anteriores.
+
+Para login y registro, el cliente solo intenta el Centro alternativo cuando no pudo completar el envío HTTP al preferido. Si el POST completo se envió pero se perdió la respuesta, no repite la operación porque el primer Centro podría haber guardado el registro; el resultado se informa como no confirmado. Las consultas GET de catálogos y los heartbeats sí pueden continuar en el alternativo cuando no reciben respuesta.
+
+La guía de transporte, los endpoints y los casos de error están en [docs/REST.md](docs/REST.md).
+
 ## API REST
 
 El proyecto incluye un servidor HTTP local en el puerto `7085`. La documentación detallada de los endpoints está en:
@@ -137,7 +160,7 @@ La API se usa para controlar el kiosco, recibir datos del servidor central y ges
 - desbloquear
 - bloquear
 - cerrar
-- registrar IP del servidor central
+- registrar las direcciones preferida y alternativa de los centros
 - reinicio o apagado del sistema
 
 ## Seguridad
@@ -154,7 +177,7 @@ DesktopKiosk implementa varios mecanismos para reducir la posibilidad de salida 
 
 Consulta:
 
-- `docs/REST.md` para la referencia de la REST API
+- `docs/REST.md` para el contrato REST y la conexión con dos centros activo-activo
 - `web/` para la interfaz gráfica
 - `src/` para la lógica del clienteWindows
 
