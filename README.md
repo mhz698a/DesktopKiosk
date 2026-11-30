@@ -7,7 +7,7 @@ DesktopKiosk es una aplicación de kiosco para Windows diseñada para restringir
 - Modo kiosco completo con ventana en pantalla completa
 - Bloqueo de accesos no autorizados y atajos del sistema
 - Interfaz web integrada con HTML, CSS y JavaScript
-- Soporte para login y registro de usuarios
+- Soporte para login y registro de alumnos, docentes, administrativos y usuarios externos
 - Comunicación REST en el puerto 7085 con uno o dos DesktopKioskCenter
 - Dirección preferida y dirección alternativa para mantener la conexión si un centro no está disponible
 - Compatibilidad con la clave de configuración heredada `server_control_ip`
@@ -40,6 +40,7 @@ DesktopKiosk es una aplicación de kiosco para Windows diseñada para restringir
 DesktopKiosk/
 ├── CMakeLists.txt
 ├── docs/
+│   ├── MANUAL_USUARIO.md
 │   └── REST.md
 ├── extern/
 │   └── webview2/
@@ -113,10 +114,12 @@ WebView2 desde NuGet y compila el instalador con Inno Setup.
 
 La aplicación inicializa un kiosco en pantalla completa y muestra una interfaz web localizada en la carpeta `web/`. Desde ahí, el usuario puede:
 
-- iniciar sesión
-- registrarse como alumno o externo
+- iniciar sesión con correo electrónico, expediente o número de empleado
+- registrarse como alumno, docente, administrativo o usuario externo
 - interactuar con el sistema mediante la API central
 - usar el menú de administración según las credenciales locales
+
+El procedimiento de acceso, el formato de contraseña, los formularios de registro, el bloqueo por inactividad y los avisos de conexión están descritos en el [Manual de usuario](docs/MANUAL_USUARIO.md).
 
 Cuando Windows inicia sesión, la tarea programada abre DesktopKiosk y muestra un diálogo Qt con una cuenta regresiva de 45 segundos antes de inicializar WebView2. Este comportamiento solo se activa mediante el argumento reservado de la tarea; al abrir DesktopKiosk manualmente, el inicio es inmediato.
 
@@ -175,11 +178,10 @@ DesktopKiosk implementa varios mecanismos para reducir la posibilidad de salida 
 
 ## Documentación adicional
 
-Consulta:
-
-- `docs/REST.md` para el contrato REST y la conexión con dos centros activo-activo
+- [Manual de usuario](docs/MANUAL_USUARIO.md) para el uso de la pantalla del kiosco
+- [REST](docs/REST.md) para el contrato REST y la conexión con dos centros activo-activo
 - `web/` para la interfaz gráfica
-- `src/` para la lógica del clienteWindows
+- `src/` para la lógica del cliente Windows
 
 ## Estado del proyecto
 
