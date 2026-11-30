@@ -31,7 +31,10 @@ using Microsoft::WRL::ComPtr;
 
 namespace
 {
+// The configured primary must get its full response window. Do not split its
+// timeout in half merely because a secondary address is also configured.
 constexpr DWORD kCentralRequestTimeoutMs = 19000;
+constexpr DWORD kSecondaryRequestTimeoutMs = 6000;
 constexpr DWORD kHeartbeatRequestTimeoutMs = 800;
 constexpr size_t kMaxCentralResponseBytes = 64 * 1024;
 
@@ -491,9 +494,6 @@ void ProcessCentralApiRequest(
         return;
     }
 
-    const auto deadline = std::chrono::steady_clock::now()
-        + std::chrono::milliseconds(kCentralRequestTimeoutMs);
-
     std::string requestBody;
     if (method == "POST")
         requestBody = QJsonDocument(payload).toJson(QJsonDocument::Compact).toStdString();
@@ -501,14 +501,18 @@ void ProcessCentralApiRequest(
     HttpResponse apiResponse;
     for (size_t index = 0; index < configuredIps.size(); ++index)
     {
-        const auto now = std::chrono::steady_clock::now();
-        const auto remaining = deadline - now;
-        if (remaining <= std::chrono::steady_clock::duration::zero())
-            break;
-
-        const auto attemptsRemaining = configuredIps.size() - index;
-        const auto attemptDeadline = now + remaining / attemptsRemaining;
         const std::string ip(configuredIps[index].begin(), configuredIps[index].end());
+
+        // PC1 (the configured primary) always receives the full 19-second
+        // window. A powered-off PC2 must not reduce the time allowed to save
+        // on PC1. Only after a transport failure or an explicit stale-epoch
+        // response do we try the secondary, with its own bounded window.
+        const DWORD attemptTimeout = index == 0
+            ? kCentralRequestTimeoutMs
+            : kSecondaryRequestTimeoutMs;
+        const auto attemptDeadline = std::chrono::steady_clock::now()
+            + std::chrono::milliseconds(attemptTimeout);
+
         apiResponse = SendHttpRequest(
             ip,
             method.toStdString(),
@@ -519,8 +523,9 @@ void ProcessCentralApiRequest(
             attemptDeadline
         );
 
-        // A regular HTTP response is authoritative. Only the explicit stale
-        // authority response is safe to retry against the promoted secondary.
+        // A regular HTTP response (including a validation or storage error)
+        // is authoritative. The secondary is only tried after a transport
+        // failure or an explicit stale-authority response from the primary.
         if (apiResponse.received && !IsStaleCenterResponse(apiResponse))
             break;
     }

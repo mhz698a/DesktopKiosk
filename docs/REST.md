@@ -239,3 +239,8 @@ Las acciones válidas son exactamente `shutdown-pc` y `restart-pc`. Una solicitu
 ## Menú del administrador
 
 En la pantalla de inicio de sesión, el usuario `%admin7085%` con contraseña `.%admin7085%` abre el diálogo modal de administrador en lugar de desbloquear automáticamente. El diálogo ofrece `Desbloquear` y `Cerrar Kiosko`; el segundo solicita confirmación antes de cerrar el cliente.
+
+
+## Tiempo de espera entre centros
+
+Cuando hay dos direcciones configuradas, el cliente concede al centro principal sus **19 segundos completos** para contestar. La presencia de una dirección secundaria ya no divide ese tiempo. Si el principal no responde a nivel de transporte, o informa que su generación de autoridad quedó obsoleta, el cliente intenta el centro secundario con una ventana independiente de hasta **6 segundos**. Una respuesta HTTP normal del principal, incluidos errores de validación o almacenamiento, es autoritativa y no provoca un segundo POST.
