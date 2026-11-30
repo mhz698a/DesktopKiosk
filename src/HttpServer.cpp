@@ -20,8 +20,6 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
-#include <cmath>
-#include <limits>
 #include <deque>
 #include <mutex>
 #include <sstream>
@@ -152,36 +150,17 @@ bool IsValidIPv4(const std::string& address)
     return !address.empty() && InetPtonA(AF_INET, address.c_str(), &parsedAddress) == 1;
 }
 
-DWORD ReadStoredCenterEpoch()
-{
-    const DWORD requiredSize = GetEnvironmentVariableW(L"APPDATA", nullptr, 0);
-    if (requiredSize == 0)
-        return 0;
-
-    std::wstring appDataPath(requiredSize, L'\\0');
-    const DWORD copiedSize = GetEnvironmentVariableW(
-        L"APPDATA", appDataPath.data(), requiredSize
-    );
-    if (copiedSize == 0 || copiedSize >= requiredSize)
-        return 0;
-
-    appDataPath.resize(copiedSize);
-    const std::filesystem::path settingsFile =
-        std::filesystem::path(appDataPath) / L"DesktopKiosk" / L"settings.ini";
-    return GetPrivateProfileIntW(L"network", L"center_epoch", 0, settingsFile.c_str());
-}
 
 bool SaveServerControlIps(
     const std::string& primaryIp,
-    const std::string& secondaryIp,
-    DWORD centerEpoch)
+    const std::string& secondaryIp)
 {
     // APPDATA ya apunta a AppData\\Roaming para el usuario actual.
     const DWORD requiredSize = GetEnvironmentVariableW(L"APPDATA", nullptr, 0);
     if (requiredSize == 0)
         return false;
 
-    std::wstring appDataPath(requiredSize, L'\\0');
+    std::wstring appDataPath(requiredSize, L'\0');
     const DWORD copiedSize = GetEnvironmentVariableW(
         L"APPDATA",
         appDataPath.data(),
@@ -213,12 +192,7 @@ bool SaveServerControlIps(
     const bool legacySaved = WritePrivateProfileStringW(
         L"network", L"server_control_ip", widePrimary.c_str(), settingsFile.c_str()
     ) != FALSE;
-    const std::wstring wideEpoch = std::to_wstring(centerEpoch);
-    const bool epochSaved = WritePrivateProfileStringW(
-        L"network", L"center_epoch", wideEpoch.c_str(), settingsFile.c_str()
-    ) != FALSE;
-
-    return primarySaved && secondarySaved && legacySaved && epochSaved;
+    return primarySaved && secondarySaved && legacySaved;
 }
 
 
@@ -536,28 +510,8 @@ public:
             if (!primaryValue.isString())
                 primaryValue = data.value(QStringLiteral("server_control_ip"));
             const QJsonValue secondaryValue = data.value(QStringLiteral("secondary_center_ip"));
-            const QJsonValue epochValue = data.value(QStringLiteral("cluster_epoch"));
-            const bool hasEpoch = !epochValue.isUndefined() && !epochValue.isNull();
-            DWORD requestedEpoch = 0;
-            if (hasEpoch)
-            {
-                if (!epochValue.isDouble())
-                {
-                    SendResponse(client, BuildResponse(400, "Bad Request", R"({"error":"invalid_center_epoch"})"));
-                    closesocket(client);
-                    return;
-                }
-                const double epochNumber = epochValue.toDouble(-1.0);
-                if (!std::isfinite(epochNumber) || epochNumber < 0
-                    || std::floor(epochNumber) != epochNumber
-                    || epochNumber > static_cast<double>(std::numeric_limits<DWORD>::max()))
-                {
-                    SendResponse(client, BuildResponse(400, "Bad Request", R"({"error":"invalid_center_epoch"})"));
-                    closesocket(client);
-                    return;
-                }
-                requestedEpoch = static_cast<DWORD>(epochNumber);
-            }
+            // cluster_epoch is intentionally ignored: both paired centers are
+            // active writers, so the kiosk must not enforce single-writer authority.
             const std::string primaryIp = primaryValue.isString()
                 ? primaryValue.toString().trimmed().toStdString()
                 : std::string{};
@@ -576,17 +530,7 @@ public:
 
             {
                 std::lock_guard<std::mutex> settingsLock(g_centerSettingsMutex);
-                const DWORD storedEpoch = ReadStoredCenterEpoch();
-                if ((!hasEpoch && storedEpoch > 0) || (hasEpoch && requestedEpoch < storedEpoch))
-                {
-                    SendResponse(client, BuildResponse(
-                        409, "Conflict",
-                        R"({"error":"stale_center_configuration","message":"El centro que envía esta configuración pertenece a una generación anterior."})"
-                    ));
-                    closesocket(client);
-                    return;
-                }
-                if (!SaveServerControlIps(primaryIp, secondaryIp, requestedEpoch))
+                if (!SaveServerControlIps(primaryIp, secondaryIp))
                 {
                     SendResponse(client, BuildResponse(500, "Internal Server Error", R"({"error":"settings_write_failed"})"));
                     closesocket(client);
@@ -596,8 +540,7 @@ public:
 
             const std::string responseBody =
                 "{\"status\":\"accepted\",\"action\":\"receive\",\"primary_center_ip\":\""
-                + primaryIp + "\",\"secondary_center_ip\":\"" + secondaryIp
-                + "\",\"cluster_epoch\":" + std::to_string(requestedEpoch) + "}";
+                + primaryIp + "\",\"secondary_center_ip\":\"" + secondaryIp + "\"}";
             SendResponse(client, BuildResponse(202, "Accepted", responseBody));
             // Notificar cada recepción guardada, incluso si la IP es idéntica a la anterior.
             if (handler)
