@@ -178,8 +178,11 @@ DesktopKiosk implementa varios mecanismos para reducir la posibilidad de salida 
 
 ## Documentación adicional
 
-- [Manual de usuario](docs/MANUAL_USUARIO.md) para el uso de la pantalla del kiosco
-- [REST](docs/REST.md) para el contrato REST y la conexión con dos centros activo-activo
+Consulta:
+
+- [Manual de usuario de DesktopKiosk](docs/Manual_de_usuario_DesktopKiosk.md) para el uso cotidiano del kiosco.
+
+- `docs/REST.md` para la referencia de la REST API
 - `web/` para la interfaz gráfica
 - `src/` para la lógica del cliente Windows
 
