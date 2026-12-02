@@ -192,22 +192,26 @@ Rutas de la API central implementadas en `DesktopKioskCenter/api_server.py`:
 - Registro de externo: `POST /api/v1/users/register/externo`
 - Catálogo de facultades para los formularios: `GET /api/v1/catalog/faculties`
 - Catálogo de tipos de usuario externo y universidades: `GET /api/v1/catalog/external-users`
+- Opciones del kiosco: `GET /api/v1/kiosk-settings`
 - Heartbeat/estado del kiosco: `POST /api/v1/health`
 
-Las solicitudes POST usan el cuerpo JSON que espera la API central, con las claves de primer nivel `action` y `data`. Los catálogos se consultan mediante GET: el de facultades se comparte entre alumnos, docentes y administrativos; el de tipos de usuario externo y universidades alimenta el formulario de registro de externos. DesktopKiosk vuelve a consultar este último al abrir ese formulario, de modo que los cambios hechos en DesktopKioskCenter no requieren reinstalar el kiosco. En inicio de sesión, `data.usuario` acepta correo electrónico, expediente de alumno o número de empleado de docente/administrativo; los nombres no se usan para identificar cuentas.
+Las solicitudes POST usan el cuerpo JSON que espera la API central, con las claves de primer nivel `action` y `data`. Los catálogos se consultan mediante GET: el de facultades se comparte entre alumnos, docentes y administrativos; el de tipos de usuario externo y universidades alimenta el formulario de registro de externos. DesktopKiosk vuelve a consultar este último al abrir ese formulario, de modo que los cambios hechos en DesktopKioskCenter no requieren reinstalar el kiosco. En el inicio de sesión, `data.categoria` determina qué identidad se consulta: `alumnos_uaq` usa `data.identificador` como expediente; `personal_uaq` usa `data.identificador` como número de empleado; `publico_general` usa `data.nombres`, `data.apellidos` y `data.email`. No se envía contraseña. En las dos categorías UAQ, `data.email` es opcional y solo se muestra cuando `show_institutional_email` devuelto por `GET /api/v1/kiosk-settings` está activo.
 
-Los registros de personal incluyen nombres, apellidos, correo, tipo (Docente o Administrativo), facultad y número de empleado. Este último es el identificador institucional equivalente al expediente del alumno. El centro mantiene la unicidad del correo y evita que un número de empleado coincida con un expediente de alumno.
+Los registros de personal incluyen nombres, apellidos, Correo Institucional opcional, tipo (Docente o Administrativo), facultad y número de empleado. Los registros de alumnos también admiten Correo Institucional opcional. Público General conserva nombres, apellidos y Correo Electrónico personal obligatorio. El número de empleado es el identificador institucional equivalente al expediente del alumno.
 
 
 ~~~json
 {
   "action": "unlock_login",
   "data": {
-    "usuario": "alumno@example.com",
-    "contrasena": ".alumno@example.com"
+    "categoria": "alumnos_uaq",
+    "identificador": "123456",
+    "email": ""
   }
 }
 ~~~
+
+Para **Docentes/Administrativos UAQ**, envía `categoria: "personal_uaq"` y el número de empleado en `identificador`. Para **Público General**, envía `categoria: "publico_general"`, además de `nombres`, `apellidos` y el correo personal en `email`. Ninguna categoría envía contraseña.
 
 La API devuelve `unlocked` y `message`. DesktopKiosk desbloquea el kiosco cuando el login es aceptado o cuando un registro nuevo termina correctamente (HTTP satisfactorio y `unlocked: true`). Tras registrar, la interfaz vuelve a la pestaña de inicio de sesión, limpia los campos y desbloquea sin exigir un segundo login. Las respuestas negativas muestran `message` con `showAlertModal()` y conservan la pestaña y los datos del formulario; los errores y registros duplicados no desbloquean el kiosco.
 
@@ -244,7 +248,7 @@ Las acciones válidas son exactamente `shutdown-pc` y `restart-pc`. Una solicitu
 
 ## Menú del administrador
 
-En la pantalla de inicio de sesión, el usuario `%admin7085%` con contraseña `.%admin7085%` abre el diálogo modal de administrador en lugar de desbloquear automáticamente. El diálogo ofrece `Desbloquear` y `Cerrar Kiosko`; el segundo solicita confirmación antes de cerrar el cliente.
+Los comandos administrativos locales se escriben en el campo de expediente o clave de empleado después de seleccionar **Alumnos UAQ** o **Docentes/Administrativos UAQ**. `%admin7085%` abre el menú del administrador y `%end7085%` cierra el kiosco. Ninguno requiere contraseña; no se aceptan en Público General.
 
 
 ## Tiempo de espera y reintentos entre centros
