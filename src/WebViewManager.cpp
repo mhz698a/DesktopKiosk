@@ -272,7 +272,34 @@ HttpResponse SendHttpRequest(
     request += "Host: " + serverIp + ":7085\r\n";
     request += "Accept: application/json\r\n";
     request += "Connection: close\r\n";
-    request += "X-Kiosk-Name: " + WideToUtf8(GetComputerNameString()) + "\r\n";
+
+    std::string kioskName = WideToUtf8(GetComputerNameString());
+    if (IsDevToolsModeEnabled())
+    {
+        char configuredName[256]{};
+        const DWORD nameLength = GetEnvironmentVariableA(
+            "DESKTOPKIOSK_DEVTOOLS_CLIENT_NAME",
+            configuredName,
+            static_cast<DWORD>(sizeof(configuredName))
+        );
+        if (nameLength > 0 && nameLength < sizeof(configuredName))
+            kioskName.assign(configuredName, nameLength);
+
+        char simulatedIp[64]{};
+        const DWORD ipLength = GetEnvironmentVariableA(
+            "DESKTOPKIOSK_DEVTOOLS_CLIENT_IP",
+            simulatedIp,
+            static_cast<DWORD>(sizeof(simulatedIp))
+        );
+        IN_ADDR parsedSimulatedIp{};
+        if (ipLength > 0 && ipLength < sizeof(simulatedIp)
+            && InetPtonA(AF_INET, simulatedIp, &parsedSimulatedIp) == 1
+            && (ntohl(parsedSimulatedIp.S_un.S_addr) >> 24) == 127)
+        {
+            request += "X-DevTools-Client-IP: " + std::string(simulatedIp, ipLength) + "\r\n";
+        }
+    }
+    request += "X-Kiosk-Name: " + kioskName + "\r\n";
 
     // The same WebView request ID is reused for both center attempts. Restrict
     // it to a safe header alphabet and length before adding it to HTTP.

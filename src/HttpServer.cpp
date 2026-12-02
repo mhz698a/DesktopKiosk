@@ -343,6 +343,12 @@ public:
 
         if (method == "GET")
         {
+            if (path == "/ping" && IsDevToolsModeEnabled())
+            {
+                SendResponse(client, BuildResponse(200, "OK", R"({"status":"ok","mode":"devtools"})"));
+                closesocket(client);
+                return;
+            }
             if (path == "/" || path == "/index.html")
             {
                 std::string htmlContent = GetEmbeddedResource(IDR_INDEX_HTML);
@@ -466,6 +472,13 @@ public:
             else
             {
                 SendResponse(client, BuildResponse(400, "Bad Request", R"({"error":"unsupported_action"})"));
+                closesocket(client);
+                return;
+            }
+
+            if (IsDevToolsModeEnabled())
+            {
+                SendResponse(client, BuildResponse(403, "Forbidden", R"({"error":"power_control_disabled_in_devtools"})"));
                 closesocket(client);
                 return;
             }

@@ -109,9 +109,10 @@ public:
 private:
     void createWidgets()
     {
-        m_buttonWindow = new QWidget(
-            nullptr,
-            Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+        Qt::WindowFlags buttonFlags = Qt::Tool | Qt::FramelessWindowHint;
+        if (!IsDevToolsModeEnabled())
+            buttonFlags |= Qt::WindowStaysOnTopHint;
+        m_buttonWindow = new QWidget(nullptr, buttonFlags);
         m_buttonWindow->setObjectName(QStringLiteral("sessionToggleWindow"));
         m_buttonWindow->setWindowTitle(QStringLiteral("Información de sesión"));
         m_buttonWindow->setAttribute(Qt::WA_TranslucentBackground);
@@ -294,8 +295,13 @@ private:
             return;
 
         const QRect area = screen->availableGeometry();
-        const int buttonX = area.x() + area.width() - kButtonWindowSize - kScreenMargin;
+        int buttonX = area.x() + area.width() - kButtonWindowSize - kScreenMargin;
         const int buttonY = area.y() + area.height() - kButtonWindowSize - kScreenMargin;
+        if (IsDevToolsModeEnabled()
+            && qEnvironmentVariable("DESKTOPKIOSK_DEVTOOLS_INSTANCE_ID") == QStringLiteral("Client-1"))
+        {
+            buttonX = area.x() + kScreenMargin;
+        }
         m_buttonWindow->move(buttonX, buttonY);
 
         if (m_popup == nullptr)
