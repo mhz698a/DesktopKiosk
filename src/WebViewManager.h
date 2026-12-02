@@ -5,6 +5,9 @@
 // Inicializa el motor WebView2 en la ventana indicada
 void InitializeWebView2(HWND hwnd);
 
+// Indica que WebView2 terminó de cargar la página inicial.
+bool IsWebViewPageReady();
+
 // Libera los objetos COM/WebView2 desde el hilo STA que los inicializó.
 void ShutdownWebView2();
 

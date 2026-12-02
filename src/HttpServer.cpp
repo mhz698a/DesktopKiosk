@@ -6,6 +6,8 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 
+#include "WebViewManager.h"
+
 #include <QByteArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -343,6 +345,20 @@ public:
 
         if (method == "GET")
         {
+            if (path == "/ping" && IsDevToolsModeEnabled())
+            {
+                const bool ready = IsWebViewPageReady();
+                const std::string body = ready
+                    ? R"({"status":"ok","mode":"devtools","webview_ready":true})"
+                    : R"({"status":"starting","mode":"devtools","webview_ready":false})";
+                SendResponse(client, BuildResponse(
+                    ready ? 200 : 503,
+                    ready ? "OK" : "Service Unavailable",
+                    body
+                ));
+                closesocket(client);
+                return;
+            }
             if (path == "/" || path == "/index.html")
             {
                 std::string htmlContent = GetEmbeddedResource(IDR_INDEX_HTML);
@@ -466,6 +482,13 @@ public:
             else
             {
                 SendResponse(client, BuildResponse(400, "Bad Request", R"({"error":"unsupported_action"})"));
+                closesocket(client);
+                return;
+            }
+
+            if (IsDevToolsModeEnabled())
+            {
+                SendResponse(client, BuildResponse(403, "Forbidden", R"({"error":"power_control_disabled_in_devtools"})"));
                 closesocket(client);
                 return;
             }

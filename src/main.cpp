@@ -17,6 +17,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <iterator>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -342,7 +343,8 @@ void UnlockKiosk()
     DispatchIdleWarningCleared();
     OutputDebugStringW(L"[KIOSK] Estado cambiado a UNLOCKED\n");
 
-    ShowWindow(g_hwnd, SW_HIDE);
+    if (!IsDevToolsModeEnabled())
+        ShowWindow(g_hwnd, SW_HIDE);
 
     CreateSessionWindow(reinterpret_cast<HINSTANCE>(
         GetWindowLongPtrW(g_hwnd, GWLP_HINSTANCE)));
@@ -361,7 +363,8 @@ void UnlockKioskForUser(const std::wstring& assignedUser)
     OutputDebugStringW(L"[KIOSK] Sesión asignada desde DesktopKioskCenter.\\n");
 
     DestroySessionWindow();
-    ShowWindow(g_hwnd, SW_HIDE);
+    if (!IsDevToolsModeEnabled())
+        ShowWindow(g_hwnd, SW_HIDE);
 
     CreateSessionWindow(
         reinterpret_cast<HINSTANCE>(
@@ -383,8 +386,11 @@ void LockKiosk()
     DestroySessionWindow();
 
     ShowWindow(g_hwnd, SW_SHOW);
-    SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-        SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+    if (!IsDevToolsModeEnabled())
+    {
+        SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+            SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+    }
     SetForegroundWindow(g_hwnd);
 }
 
@@ -525,7 +531,7 @@ static void ActivateKioskWindow(HWND hwnd)
     ShowWindow(hwnd, SW_SHOW);
     SetWindowPos(
         hwnd,
-        HWND_TOPMOST,
+        IsDevToolsModeEnabled() ? HWND_TOP : HWND_TOPMOST,
         0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
     );
@@ -607,8 +613,13 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             return 0;
 
         case WM_CLOSE:
-            // Los cierres nativos no autorizados (incluidos los de respaldo
-            // para Alt+F4) no deben sacar al usuario del modo kiosco.
+            // En DevTools cada proceso es una ventana normal y se puede cerrar
+            // desde su propia barra de título. Producción conserva el bloqueo.
+            if (IsDevToolsModeEnabled())
+            {
+                DestroyWindow(hwnd);
+                return 0;
+            }
             return 0;
 
         case WM_KIOSK_CENTRAL_RESPONSE:
@@ -736,9 +747,19 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR commandLine, int)
 {
     // Bloquea una segunda ejecución antes de inicializar Qt o crear ventanas.
     // El objeto Local se comparte entre procesos de la misma sesión de Windows.
-    constexpr wchar_t kSingleInstanceMutexName[] = L"Local\\DesktopKiosk.SingleInstance";
+    std::wstring singleInstanceMutexName = L"Local\\DesktopKiosk.SingleInstance";
+    if (IsDevToolsModeEnabled())
+    {
+        wchar_t instanceId[64]{};
+        const DWORD copied = GetEnvironmentVariableW(
+            L"DESKTOPKIOSK_DEVTOOLS_INSTANCE_ID", instanceId,
+            static_cast<DWORD>(std::size(instanceId))
+        );
+        if (copied > 0 && copied < std::size(instanceId))
+            singleInstanceMutexName = L"Local\\DesktopKiosk.DevTools." + std::wstring(instanceId) + L".SingleInstance";
+    }
     SetLastError(ERROR_SUCCESS);
-    HANDLE singleInstanceMutex = CreateMutexW(nullptr, FALSE, kSingleInstanceMutexName);
+    HANDLE singleInstanceMutex = CreateMutexW(nullptr, FALSE, singleInstanceMutexName.c_str());
     if (singleInstanceMutex == nullptr)
     {
         const DWORD errorCode = GetLastError();
@@ -859,12 +880,31 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR commandLine, int)
         return 1;
     }
 
+    const bool devToolsMode = IsDevToolsModeEnabled();
+    std::wstring windowTitle = L"DesktopKiosk";
+    if (devToolsMode)
+    {
+        wchar_t clientName[128]{};
+        const DWORD nameLength = GetEnvironmentVariableW(
+            L"DESKTOPKIOSK_DEVTOOLS_CLIENT_NAME",
+            clientName,
+            static_cast<DWORD>(std::size(clientName))
+        );
+        if (nameLength > 0 && nameLength < std::size(clientName))
+            windowTitle += L" - " + std::wstring(clientName);
+        else
+            windowTitle += L" - Cliente simulado";
+    }
+
     g_hwnd = CreateWindowExW(
-        WS_EX_APPWINDOW | WS_EX_TOPMOST,
+        devToolsMode ? WS_EX_APPWINDOW : (WS_EX_APPWINDOW | WS_EX_TOPMOST),
         CLASS_NAME,
-        L"DesktopKiosk",
-        WS_POPUP,
-        0, 0, 0, 0,
+        windowTitle.c_str(),
+        devToolsMode ? WS_OVERLAPPEDWINDOW : WS_POPUP,
+        devToolsMode ? CW_USEDEFAULT : 0,
+        devToolsMode ? CW_USEDEFAULT : 0,
+        devToolsMode ? 900 : 0,
+        devToolsMode ? 680 : 0,
         nullptr,
         nullptr,
         hInstance,
@@ -878,30 +918,64 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR commandLine, int)
         return 1;
     }
 
-    ConfigureFullscreenWindow(g_hwnd, true);
+    if (devToolsMode)
+    {
+        wchar_t instanceId[64]{};
+        GetEnvironmentVariableW(
+            L"DESKTOPKIOSK_DEVTOOLS_INSTANCE_ID",
+            instanceId,
+            static_cast<DWORD>(std::size(instanceId))
+        );
+        const int screenWidth = GetSystemMetrics(SM_CXSCREEN);
+        const int screenHeight = GetSystemMetrics(SM_CYSCREEN);
+        const int calculatedWindowWidth = (screenWidth - 90) / 2;
+        const int windowWidth = calculatedWindowWidth < 380
+            ? 380
+            : (calculatedWindowWidth > 900 ? 900 : calculatedWindowWidth);
+        const int windowHeight = screenHeight > 620 ? screenHeight - 120 : 500;
+        const int slot = std::wstring(instanceId) == L"Client-2" ? 1 : 0;
+        const int x = 30 + slot * (windowWidth + 30);
+        SetWindowPos(
+            g_hwnd,
+            HWND_TOP,
+            x,
+            35,
+            windowWidth,
+            windowHeight,
+            SWP_SHOWWINDOW
+        );
+    }
+    else
+    {
+        ConfigureFullscreenWindow(g_hwnd, true);
+    }
     UpdateWindow(g_hwnd);
 
-    g_keyboardHook = SetWindowsHookExW(
-        WH_KEYBOARD_LL,
-        KioskKeyboardHookProc,
-        GetModuleHandleW(nullptr),
-        0
-    );
-    if (!g_keyboardHook)
+    if (!IsDevToolsModeEnabled())
     {
-        const DWORD errorCode = GetLastError();
-        wchar_t errorMessage[256]{};
-        swprintf_s(
-            errorMessage,
-            L"No se pudo activar el bloqueo de atajos de teclado (error %lu). "
-            L"DesktopKiosk no puede iniciar en modo kiosco.",
-            errorCode
+        g_keyboardHook = SetWindowsHookExW(
+            WH_KEYBOARD_LL,
+            KioskKeyboardHookProc,
+            GetModuleHandleW(nullptr),
+            0
         );
-        MessageBoxW(g_hwnd, errorMessage, L"DesktopKiosk", MB_OK | MB_ICONERROR);
-        DestroyWindow(g_hwnd);
-        CloseHandle(singleInstanceMutex);
-        return 1;
+        if (!g_keyboardHook)
+        {
+            const DWORD errorCode = GetLastError();
+            wchar_t errorMessage[256]{};
+            swprintf_s(
+                errorMessage,
+                L"No se pudo activar el bloqueo de atajos de teclado (error %lu). "
+                L"DesktopKiosk no puede iniciar en modo kiosco.",
+                errorCode
+            );
+            MessageBoxW(g_hwnd, errorMessage, L"DesktopKiosk", MB_OK | MB_ICONERROR);
+            DestroyWindow(g_hwnd);
+            CloseHandle(singleInstanceMutex);
+            return 1;
+        }
     }
+
 
     // La interfaz inicial también se sirve desde el servidor HTTP local.
     // Debe estar escuchando antes de que WebView2 navegue a 127.0.0.1:7085.

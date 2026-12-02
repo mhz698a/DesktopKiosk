@@ -9,6 +9,7 @@
 #include <netioapi.h>
 
 #include <filesystem>
+#include <iterator>
 #include <system_error>
 #include <vector>
 #include <string>
@@ -153,6 +154,17 @@ std::wstring GetUserNameString()
 
 std::wstring GetWebPageUrl()
 {
+    if (IsDevToolsModeEnabled())
+    {
+        wchar_t bindAddress[64]{};
+        const DWORD copied = GetEnvironmentVariableW(
+            L"DESKTOPKIOSK_HTTP_BIND",
+            bindAddress,
+            static_cast<DWORD>(std::size(bindAddress))
+        );
+        if (copied > 0 && copied < std::size(bindAddress))
+            return std::wstring(L"http://") + bindAddress + L":7085/index.html";
+    }
     return L"http://127.0.0.1:7085/index.html";
 }
 
@@ -178,3 +190,90 @@ std::string GetEmbeddedResource(int resourceId) {
     return std::string(pData, dataSize);
 }
 
+
+bool IsDevToolsModeEnabled()
+{
+    wchar_t enabled[8]{};
+    const DWORD enabledLength = GetEnvironmentVariableW(
+        L"DESKTOPKIOSK_DEVTOOLS_MODE",
+        enabled,
+        static_cast<DWORD>(std::size(enabled))
+    );
+    if (enabledLength != 1 || enabled[0] != L'1')
+        return false;
+
+    wchar_t hostAppData[MAX_PATH * 4]{};
+    wchar_t profilePath[MAX_PATH * 4]{};
+    wchar_t instanceId[64]{};
+    wchar_t clientIp[64]{};
+    wchar_t bindAddress[64]{};
+    const DWORD hostLength = GetEnvironmentVariableW(
+        L"DESKTOPKIOSK_DEVTOOLS_HOST_APPDATA",
+        hostAppData,
+        static_cast<DWORD>(std::size(hostAppData))
+    );
+    const DWORD profileLength = GetEnvironmentVariableW(
+        L"DESKTOPKIOSK_DEVTOOLS_PROFILE",
+        profilePath,
+        static_cast<DWORD>(std::size(profilePath))
+    );
+    const DWORD instanceLength = GetEnvironmentVariableW(
+        L"DESKTOPKIOSK_DEVTOOLS_INSTANCE_ID",
+        instanceId,
+        static_cast<DWORD>(std::size(instanceId))
+    );
+    const DWORD ipLength = GetEnvironmentVariableW(
+        L"DESKTOPKIOSK_DEVTOOLS_CLIENT_IP",
+        clientIp,
+        static_cast<DWORD>(std::size(clientIp))
+    );
+    const DWORD bindLength = GetEnvironmentVariableW(
+        L"DESKTOPKIOSK_HTTP_BIND",
+        bindAddress,
+        static_cast<DWORD>(std::size(bindAddress))
+    );
+
+    if (hostLength == 0 || hostLength >= std::size(hostAppData)
+        || profileLength == 0 || profileLength >= std::size(profilePath)
+        || instanceLength == 0 || instanceLength >= std::size(instanceId)
+        || ipLength == 0 || ipLength >= std::size(clientIp)
+        || bindLength == 0 || bindLength >= std::size(bindAddress))
+        return false;
+
+    const std::wstring instance(instanceId);
+    const std::wstring expectedIp = instance == L"Client-1"
+        ? L"127.0.0.12"
+        : (instance == L"Client-2" ? L"127.0.0.13" : L"");
+    if (expectedIp.empty() || clientIp != expectedIp || bindAddress != expectedIp)
+        return false;
+
+    try
+    {
+        const std::filesystem::path labRoot =
+            std::filesystem::path(hostAppData) / L"DesktopKioskCenter" / L"DevLab";
+        const std::filesystem::path profile = std::filesystem::weakly_canonical(profilePath);
+        const std::filesystem::path root = std::filesystem::weakly_canonical(labRoot);
+        const std::filesystem::path relative = profile.lexically_relative(root);
+        if (relative.empty() || relative.is_absolute())
+            return false;
+
+        auto part = relative.begin();
+        if (part == relative.end() || part->wstring().rfind(L"Session-", 0) != 0)
+            return false;
+        ++part;
+        if (part == relative.end() || part->wstring() != L"Clients")
+            return false;
+        ++part;
+        if (part == relative.end() || part->wstring() != instance)
+            return false;
+        ++part;
+        if (part != relative.end())
+            return false;
+
+        return std::filesystem::is_directory(profile);
+    }
+    catch (const std::filesystem::filesystem_error&)
+    {
+        return false;
+    }
+}
