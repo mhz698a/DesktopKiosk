@@ -261,10 +261,10 @@ bool IsDevToolsModeEnabled()
         if (part == relative.end() || part->wstring().rfind(L"Session-", 0) != 0)
             return false;
         ++part;
-        if (part == relative.end() || *part != L"Clients")
+        if (part == relative.end() || part->wstring() != L"Clients")
             return false;
         ++part;
-        if (part == relative.end() || *part != instance)
+        if (part == relative.end() || part->wstring() != instance)
             return false;
         ++part;
         if (part != relative.end())
