@@ -216,6 +216,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // La visibilidad del correo institucional depende de la configuración del Centro.
     loadKioskSettings();
+    window.addEventListener("focus", loadKioskSettings);
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") loadKioskSettings();
+    });
+    window.setInterval(loadKioskSettings, 15000);
     loadFacultyCatalog();
     document.querySelectorAll(".login-category-tab").forEach(tab => {
         tab.addEventListener("click", () => {
@@ -658,14 +663,35 @@ function applyLoginCategory(nextCategory = null) {
     });
 }
 
+let kioskSettingsRefreshInFlight = null;
+
 async function loadKioskSettings() {
-    const response = await sendCentralApiRequest(
-        "GET", "/api/v1/kiosk-settings", {}, { silent: true }
-    );
-    const show = response?.data?.show_institutional_email === true;
-    document.querySelectorAll(".institutional-email-group").forEach(group => {
-        group.hidden = !show;
-    });
+    if (kioskSettingsRefreshInFlight) {
+        return kioskSettingsRefreshInFlight;
+    }
+
+    kioskSettingsRefreshInFlight = (async () => {
+        const response = await sendCentralApiRequest(
+            "GET", "/api/v1/kiosk-settings", {}, { silent: true }
+        );
+        if (!response || !response.data) return;
+
+        const configuredValue = response.data.show_institutional_email;
+        const normalizedValue = String(configuredValue ?? "").trim().toLowerCase();
+        const show = configuredValue === true
+            || configuredValue === 1
+            || ["1", "true", "yes"].includes(normalizedValue);
+
+        document.querySelectorAll(".institutional-email-group").forEach(group => {
+            group.hidden = !show;
+        });
+    })();
+
+    try {
+        await kioskSettingsRefreshInFlight;
+    } finally {
+        kioskSettingsRefreshInFlight = null;
+    }
 }
 
 async function loadExternalUserCatalog() {
