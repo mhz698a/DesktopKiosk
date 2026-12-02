@@ -928,7 +928,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR commandLine, int)
         );
         const int screenWidth = GetSystemMetrics(SM_CXSCREEN);
         const int screenHeight = GetSystemMetrics(SM_CYSCREEN);
-        const int windowWidth = screenWidth > 1400 ? (screenWidth - 90) / 2 : 640;
+        const int calculatedWindowWidth = (screenWidth - 90) / 2;
+        const int windowWidth = calculatedWindowWidth < 380
+            ? 380
+            : (calculatedWindowWidth > 900 ? 900 : calculatedWindowWidth);
         const int windowHeight = screenHeight > 620 ? screenHeight - 120 : 500;
         const int slot = std::wstring(instanceId) == L"Client-2" ? 1 : 0;
         const int x = 30 + slot * (windowWidth + 30);
