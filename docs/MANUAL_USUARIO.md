@@ -10,8 +10,8 @@ DesktopKiosk mantiene la computadora bloqueada hasta que DesktopKioskCenter conf
 
 | Categoría | Datos de acceso |
 | --- | --- |
-| **Alumnos UAQ** | Expediente. El Correo Institucional aparece solo cuando el Centro activa esa opción y es opcional. |
-| **Docentes/Administrativos UAQ** | Clave de empleado. El Correo Institucional aparece solo cuando el Centro activa esa opción y es opcional. |
+| **Alumnos UAQ** | Expediente. Si el Centro muestra el Correo Institucional, también debes completarlo; si está oculto, basta el expediente. |
+| **Docentes/Administrativos UAQ** | Clave de empleado. Si el Centro muestra el Correo Institucional, también debes completarlo; si está oculto, basta la clave de empleado. |
 | **Público General** | Nombres, apellidos y Correo Electrónico personal. |
 
 No existe un campo de contraseña. El expediente y la clave de empleado deben corresponder a un registro del Centro. Para Público General, los nombres, apellidos y correo deben coincidir con el registro existente.
