@@ -548,15 +548,16 @@ input[type="password"]::-webkit-credentials-auto-fill-button {
 .login-category-tab {
     min-width: 0;
     min-height: 48px;
-    padding: 9px 7px;
+    padding: 8px 6px;
     border: 1px solid rgba(37, 99, 235, 0.45);
     border-radius: 7px;
     background: rgba(255, 255, 255, 0.78);
     color: #1e293b;
     font-size: 13px;
     font-weight: 600;
-    line-height: 1.2;
+    line-height: 1.25;
     white-space: normal;
+    overflow-wrap: break-word; /* Evita que el texto invada el botón vecino */
 }
 
 .login-category-tab:hover {
@@ -572,9 +573,11 @@ input[type="password"]::-webkit-credentials-auto-fill-button {
 }
 
 #login-panel {
-    height: auto;
+    max-width: 460px; /* Antes heredaba 400px de .tab-panel */
+    height: 350px;
     min-height: 320px;
     max-height: min(520px, calc(100vh - 210px));
+    justify-content: flex-start;
     overflow-y: auto;
     padding: 0 4px 6px;
 }
@@ -592,4 +595,18 @@ input[type="password"]::-webkit-credentials-auto-fill-button {
         padding: 8px 4px;
         font-size: 11px;
     }
+}
+
+#login-student-fields,
+#login-staff-fields,
+#login-public-fields {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+#login-panel .form-group {
+    max-width: 400px;
+    margin: 0 auto;
 }
