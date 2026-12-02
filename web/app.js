@@ -121,7 +121,7 @@ unlock_buttons.forEach(button => {
         });
 
         if (panelId === "login-panel") {
-            const category = formData["login-category"];
+            const category = document.querySelector(".login-category-tab.active")?.dataset.category || "";
             let identifier = "";
             let email = "";
             if (category === "alumnos_uaq") {
@@ -217,7 +217,12 @@ document.addEventListener('DOMContentLoaded', () => {
     // La visibilidad del correo institucional depende de la configuración del Centro.
     loadKioskSettings();
     loadFacultyCatalog();
-    document.getElementById("login-category")?.addEventListener("change", applyLoginCategory);
+    document.querySelectorAll(".login-category-tab").forEach(tab => {
+        tab.addEventListener("click", () => {
+            applyLoginCategory(tab.dataset.category);
+        });
+    });
+    applyLoginCategory();
 });
 
 const DEFAULT_EXTERNAL_USER_TYPES = [
@@ -626,21 +631,31 @@ async function sendCentralApiRequest(method, path, payload = {}, options = {}) {
     };
 }
 
-function applyLoginCategory() {
-    const category = document.getElementById("login-category")?.value || "";
+function applyLoginCategory(nextCategory = null) {
+    const tabs = Array.from(document.querySelectorAll(".login-category-tab"));
+    const selectedTab = nextCategory
+        ? tabs.find(tab => tab.dataset.category === nextCategory)
+        : tabs.find(tab => tab.classList.contains("active")) || tabs[0];
+
+    if (!selectedTab) return;
+
+    const category = selectedTab.dataset.category;
     const groups = {
         alumnos_uaq: "login-student-fields",
         personal_uaq: "login-staff-fields",
         publico_general: "login-public-fields"
     };
-    Object.values(groups).forEach(id => {
-        const node = document.getElementById(id);
-        if (node) node.hidden = true;
+
+    tabs.forEach(tab => {
+        const selected = tab === selectedTab;
+        tab.classList.toggle("active", selected);
+        tab.setAttribute("aria-selected", selected ? "true" : "false");
     });
-    if (groups[category]) {
-        const node = document.getElementById(groups[category]);
-        if (node) node.hidden = false;
-    }
+
+    Object.entries(groups).forEach(([key, id]) => {
+        const panel = document.getElementById(id);
+        if (panel) panel.hidden = key !== category;
+    });
 }
 
 async function loadKioskSettings() {

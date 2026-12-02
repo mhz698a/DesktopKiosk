@@ -31,27 +31,48 @@
         <!-- Panel 1: Inicio de sesión -->
         <div id="login-panel" class="tab-panel active">
             <h1>Inicio de sesión</h1>
-            <div class="form-group">
-                <select id="login-category">
-                    <option value="" disabled selected>Selecciona tu categoría</option>
-                    <option value="alumnos_uaq">Alumnos UAQ</option>
-                    <option value="personal_uaq">Docentes/Administrativos UAQ</option>
-                    <option value="publico_general">Público General</option>
-                </select>
+            <div class="login-category-tabs" role="tablist" aria-label="Categoría de usuario">
+                <button
+                    type="button"
+                    class="login-category-tab active"
+                    id="login-category-student"
+                    role="tab"
+                    aria-selected="true"
+                    aria-controls="login-student-fields"
+                    data-category="alumnos_uaq"
+                >Alumnos UAQ</button>
+                <button
+                    type="button"
+                    class="login-category-tab"
+                    id="login-category-staff"
+                    role="tab"
+                    aria-selected="false"
+                    aria-controls="login-staff-fields"
+                    data-category="personal_uaq"
+                >Docentes/Administrativos UAQ</button>
+                <button
+                    type="button"
+                    class="login-category-tab"
+                    id="login-category-public"
+                    role="tab"
+                    aria-selected="false"
+                    aria-controls="login-public-fields"
+                    data-category="publico_general"
+                >Público General</button>
             </div>
-            <div id="login-student-fields" hidden>
+            <div id="login-student-fields" role="tabpanel" aria-labelledby="login-category-student">
                 <div class="form-group"><input type="text" id="login-expediente" placeholder="Expediente"></div>
                 <div class="form-group institutional-email-group" hidden>
                     <input type="email" id="login-student-email" data-optional="true" placeholder="Correo Institucional">
                 </div>
             </div>
-            <div id="login-staff-fields" hidden>
+            <div id="login-staff-fields" role="tabpanel" aria-labelledby="login-category-staff" hidden>
                 <div class="form-group"><input type="text" id="login-employee-number" placeholder="Clave de empleado"></div>
                 <div class="form-group institutional-email-group" hidden>
                     <input type="email" id="login-staff-email" data-optional="true" placeholder="Correo Institucional">
                 </div>
             </div>
-            <div id="login-public-fields" hidden>
+            <div id="login-public-fields" role="tabpanel" aria-labelledby="login-category-public" hidden>
                 <div class="form-group"><input type="text" id="login-public-nombres" placeholder="Nombres"></div>
                 <div class="form-group"><input type="text" id="login-public-apellidos" placeholder="Apellidos"></div>
                 <div class="form-group"><input type="email" id="login-public-email" placeholder="Correo Electrónico"></div>
