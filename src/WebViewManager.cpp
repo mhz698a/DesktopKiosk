@@ -41,7 +41,7 @@ constexpr size_t kMaxCentralResponseBytes = 64 * 1024;
 HWND g_mainHwnd = nullptr;
 ComPtr<ICoreWebView2Controller> g_controller = nullptr;
 ComPtr<ICoreWebView2> g_webview = nullptr;
-bool g_pageReady = false;
+std::atomic<bool> g_pageReady{false};
 bool g_comInitialized = false;
 unsigned int g_pendingServerIpReceived = 0;
 int g_pendingIdleWarningState = 0; // 0 = ninguno, 1 = mostrar, 2 = ocultar
@@ -823,6 +823,11 @@ std::wstring FormatWebViewFailure(const wchar_t* stage, HRESULT result)
     );
     return message;
 }
+}
+
+bool IsWebViewPageReady()
+{
+    return g_pageReady.load();
 }
 
 void ShutdownWebView2()

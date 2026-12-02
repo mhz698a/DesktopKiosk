@@ -1,6 +1,7 @@
 #include "resources.h"
 #include "HttpServer.h"
 #include "SystemUtils.h"
+#include "WebViewManager.h"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -345,7 +346,15 @@ public:
         {
             if (path == "/ping" && IsDevToolsModeEnabled())
             {
-                SendResponse(client, BuildResponse(200, "OK", R"({"status":"ok","mode":"devtools"})"));
+                const bool ready = IsWebViewPageReady();
+                const std::string body = ready
+                    ? R"({"status":"ok","mode":"devtools","webview_ready":true})"
+                    : R"({"status":"starting","mode":"devtools","webview_ready":false})";
+                SendResponse(client, BuildResponse(
+                    ready ? 200 : 503,
+                    ready ? "OK" : "Service Unavailable",
+                    body
+                ));
                 closesocket(client);
                 return;
             }
