@@ -31,7 +31,10 @@ using Microsoft::WRL::ComPtr;
 
 namespace
 {
+// The configured primary must get its full response window. Do not split its
+// timeout in half merely because a secondary address is also configured.
 constexpr DWORD kCentralRequestTimeoutMs = 19000;
+constexpr DWORD kSecondaryRequestTimeoutMs = 6000;
 constexpr DWORD kHeartbeatRequestTimeoutMs = 800;
 constexpr size_t kMaxCentralResponseBytes = 64 * 1024;
 
@@ -47,6 +50,9 @@ std::atomic<bool> g_heartbeatInFlight{false};
 struct HttpResponse
 {
     bool received = false;
+    // Safe to send the request to another center when no response arrives.
+    // Registration/login mutations become unsafe once their full request is sent.
+    bool retrySafe = true;
     int status = 0;
     std::string body;
 };
@@ -56,7 +62,7 @@ std::string WideToUtf8(const std::wstring& value)
     return QString::fromStdWString(value).toUtf8().toStdString();
 }
 
-std::wstring ReadServerControlIp()
+std::vector<std::wstring> ReadServerControlIps()
 {
     const DWORD requiredSize = GetEnvironmentVariableW(L"APPDATA", nullptr, 0);
     if (requiredSize == 0)
@@ -75,30 +81,48 @@ std::wstring ReadServerControlIp()
     const std::filesystem::path settingsFile =
         std::filesystem::path(appDataPath) / L"DesktopKiosk" / L"settings.ini";
 
-    wchar_t serverIp[64] = {};
+    wchar_t primaryIp[64] = {};
+    wchar_t secondaryIp[64] = {};
+    wchar_t legacyIp[64] = {};
     GetPrivateProfileStringW(
-        L"network",
-        L"server_control_ip",
-        L"",
-        serverIp,
-        static_cast<DWORD>(sizeof(serverIp) / sizeof(serverIp[0])),
-        settingsFile.c_str()
+        L"network", L"primary_center_ip", L"", primaryIp,
+        static_cast<DWORD>(sizeof(primaryIp) / sizeof(primaryIp[0])), settingsFile.c_str()
+    );
+    GetPrivateProfileStringW(
+        L"network", L"secondary_center_ip", L"", secondaryIp,
+        static_cast<DWORD>(sizeof(secondaryIp) / sizeof(secondaryIp[0])), settingsFile.c_str()
+    );
+    // Backward compatibility with installations configured by older centers.
+    GetPrivateProfileStringW(
+        L"network", L"server_control_ip", L"", legacyIp,
+        static_cast<DWORD>(sizeof(legacyIp) / sizeof(legacyIp[0])), settingsFile.c_str()
     );
 
-    std::wstring result(serverIp);
-    const size_t first = result.find_first_not_of(L" \t\r\n");
-    if (first == std::wstring::npos)
-        return {};
-    const size_t last = result.find_last_not_of(L" \t\r\n");
-    result = result.substr(first, last - first + 1);
+    std::vector<std::wstring> addresses;
+    const auto appendValid = [&addresses](const wchar_t* value)
+    {
+        std::wstring candidate(value ? value : L"");
+        const size_t first = candidate.find_first_not_of(L" \t\r\n");
+        if (first == std::wstring::npos)
+            return;
+        const size_t last = candidate.find_last_not_of(L" \t\r\n");
+        candidate = candidate.substr(first, last - first + 1);
 
-    IN_ADDR parsedAddress{};
-    const std::string asciiIp(result.begin(), result.end());
-    if (InetPtonA(AF_INET, asciiIp.c_str(), &parsedAddress) != 1)
-        return {};
+        const std::string ascii(candidate.begin(), candidate.end());
+        IN_ADDR parsedAddress{};
+        if (InetPtonA(AF_INET, ascii.c_str(), &parsedAddress) != 1)
+            return;
+        if (std::find(addresses.begin(), addresses.end(), candidate) == addresses.end())
+            addresses.push_back(std::move(candidate));
+    };
 
-    return result;
+    appendValid(primaryIp);
+    if (addresses.empty())
+        appendValid(legacyIp);
+    appendValid(secondaryIp);
+    return addresses;
 }
+
 
 bool IsAllowedApiPath(const std::string& path)
 {
@@ -176,6 +200,7 @@ HttpResponse SendHttpRequest(
     const std::string& method,
     const std::string& path,
     const std::string& body,
+    const std::string& requestId,
     const std::chrono::steady_clock::time_point& deadline)
 {
     HttpResponse result;
@@ -249,6 +274,20 @@ HttpResponse SendHttpRequest(
     request += "Connection: close\r\n";
     request += "X-Kiosk-Name: " + WideToUtf8(GetComputerNameString()) + "\r\n";
 
+    // The same WebView request ID is reused for both center attempts. Restrict
+    // it to a safe header alphabet and length before adding it to HTTP.
+    const bool safeRequestId = !requestId.empty()
+        && requestId.size() <= 128
+        && std::all_of(requestId.begin(), requestId.end(), [](unsigned char ch)
+        {
+            return (ch >= 'A' && ch <= 'Z')
+                || (ch >= 'a' && ch <= 'z')
+                || (ch >= '0' && ch <= '9')
+                || ch == '_' || ch == '-';
+        });
+    if (safeRequestId)
+        request += "X-Request-ID: " + requestId + "\r\n";
+
     if (method == "POST")
     {
         request += "Content-Type: application/json\r\n";
@@ -282,6 +321,10 @@ HttpResponse SendHttpRequest(
 
         sent += static_cast<size_t>(sendResult);
     }
+
+    // A full registration/login request may already have been committed.
+    // GET requests and heartbeat upserts are safe to repeat at the alternate.
+    result.retrySafe = method == "GET" || path == "/api/v1/health";
 
     std::string response;
     bool hasContentLength = false;
@@ -354,15 +397,16 @@ HttpResponse SendHttpRequest(
     std::string version;
     statusLine >> version >> result.status;
     if (version.rfind("HTTP/", 0) != 0 || result.status < 100 || result.status > 599)
-        return HttpResponse{};
+        return result;
 
     if (hasContentLength && response.size() < expectedSize)
-        return HttpResponse{};
+        return result;
 
     result.body = response.substr(headerEnd + 4);
     result.received = true;
     return result;
 }
+
 
 QJsonObject BuildTransportError(
     const QString& requestId,
@@ -400,8 +444,8 @@ void ProcessCentralApiRequest(
     const QString& path,
     const QJsonObject& payload)
 {
-    const std::wstring configuredIp = ReadServerControlIp();
-    if (configuredIp.empty())
+    const std::vector<std::wstring> configuredIps = ReadServerControlIps();
+    if (configuredIps.empty())
     {
         PostResponseToWebView(BuildTransportError(
             requestId,
@@ -422,25 +466,52 @@ void ProcessCentralApiRequest(
         return;
     }
 
-    const std::string ip(configuredIp.begin(), configuredIp.end());
-    const auto deadline = std::chrono::steady_clock::now()
-        + std::chrono::milliseconds(kCentralRequestTimeoutMs);
-
     std::string requestBody;
     if (method == "POST")
         requestBody = QJsonDocument(payload).toJson(QJsonDocument::Compact).toStdString();
 
-    const HttpResponse apiResponse = SendHttpRequest(
-        ip, method.toStdString(), path.toStdString(), requestBody, deadline
-    );
+    HttpResponse apiResponse;
+    for (size_t index = 0; index < configuredIps.size(); ++index)
+    {
+        const std::string ip(configuredIps[index].begin(), configuredIps[index].end());
+
+        // The preferred center gets its full response window. The alternate
+        // is tried only when the request could not be fully sent to the first
+        // center; never replay a possibly committed registration.
+        const DWORD attemptTimeout = index == 0
+            ? kCentralRequestTimeoutMs
+            : kSecondaryRequestTimeoutMs;
+        const auto attemptDeadline = std::chrono::steady_clock::now()
+            + std::chrono::milliseconds(attemptTimeout);
+
+        apiResponse = SendHttpRequest(
+            ip,
+            method.toStdString(),
+            path.toStdString(),
+            requestBody,
+            requestId.toStdString(),
+            attemptDeadline
+        );
+
+        // Any complete HTTP response is final, including application errors.
+        // A failed send is retryable only if the complete request was not sent.
+        if (apiResponse.received || !apiResponse.retrySafe)
+            break;
+    }
     WSACleanup();
+
 
     if (!apiResponse.received)
     {
+        const bool outcomeUnknown = !apiResponse.retrySafe;
         PostResponseToWebView(BuildTransportError(
             requestId,
-            QStringLiteral("central_server_unavailable"),
-            QStringLiteral("No se encontro el servidor central, contacte con el administrador de este equipo")
+            outcomeUnknown
+                ? QStringLiteral("central_server_unconfirmed")
+                : QStringLiteral("central_server_unavailable"),
+            outcomeUnknown
+                ? QStringLiteral("La solicitud se envió al centro, pero no se recibió confirmación. El resultado es indeterminado; comprueba si el registro se guardó antes de repetirlo.")
+                : QStringLiteral("No fue posible conectar con ninguno de los centros configurados. Contacta al administrador de este equipo.")
         ));
         return;
     }
@@ -491,15 +562,14 @@ void SendKioskHeartbeat(int status, const std::wstring& timeString)
                 }
             } flightGuard;
 
-            const std::wstring configuredIp = ReadServerControlIp();
-            if (configuredIp.empty())
+            const std::vector<std::wstring> configuredIps = ReadServerControlIps();
+            if (configuredIps.empty())
                 return;
 
             WSADATA wsaData{};
             if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0)
                 return;
 
-            const std::string ip(configuredIp.begin(), configuredIp.end());
             QJsonObject data;
             data.insert(QStringLiteral("status"), status);
             data.insert(QStringLiteral("time_string"), QString::fromStdWString(elapsed));
@@ -509,14 +579,22 @@ void SendKioskHeartbeat(int status, const std::wstring& timeString)
             const std::string body =
                 QJsonDocument(payload).toJson(QJsonDocument::Compact).toStdString();
 
-            const auto deadline = std::chrono::steady_clock::now()
-                + std::chrono::milliseconds(kHeartbeatRequestTimeoutMs);
-            const HttpResponse response = SendHttpRequest(
-                ip, "POST", "/api/v1/health", body, deadline);
+            HttpResponse response;
+            for (const std::wstring& configuredIp : configuredIps)
+            {
+                const std::string ip(configuredIp.begin(), configuredIp.end());
+                const auto deadline = std::chrono::steady_clock::now()
+                    + std::chrono::milliseconds(kHeartbeatRequestTimeoutMs);
+                response = SendHttpRequest(
+                    ip, "POST", "/api/v1/health", body, {}, deadline
+                );
+                if (response.received || !response.retrySafe)
+                    break;
+            }
             WSACleanup();
 
             if (!response.received || response.status != 200)
-                OutputDebugStringW(L"[HEARTBEAT] No se pudo enviar el estado al servidor central.\n");
+                OutputDebugStringW(L"[HEARTBEAT] No se pudo enviar el estado a ninguno de los centros.\n");
         }).detach();
     }
     catch (...)

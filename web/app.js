@@ -453,7 +453,8 @@ function showConfirmModal(message) {
 }
 
 // WebView2 entrega la petición a C++; C++ devuelve el resultado por el mismo canal.
-const CENTRAL_REQUEST_TIMEOUT_MS = 20000;
+// C++ may spend 19 seconds on this kiosk's preferred center and up to 6 seconds on its linked alternate.
+const CENTRAL_REQUEST_TIMEOUT_MS = 28000;
 const pendingCentralRequests = new Map();
 let centralRequestSequence = 0;
 

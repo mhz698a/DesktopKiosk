@@ -106,31 +106,35 @@ La ventana principal se crea como `WS_POPUP` y se ajusta al rectángulo del moni
 Ante `WM_DISPLAYCHANGE` o `WM_DPICHANGED`, la aplicación vuelve a calcular el rectángulo del monitor y reaplica la configuración de pantalla completa para mantener el kiosco ajustado a la configuración actual de pantalla.
 
 
-## Registrar o actualizar la IP del servidor central
+## Registrar o actualizar las direcciones de ambos centros
 
-Enviar un POST a **http://<IP_DEL_CLIENTE>:7085/api/kiosk/receive** con el encabezado Content-Type: application/json y el token Bearer `UAQinformatizacion7085`. El cuerpo tiene esta estructura:
+DesktopKioskCenter envía un POST a **http://<IP_DEL_KIOSCO>:7085/api/kiosk/receive** con el encabezado Content-Type: application/json y el token Bearer `UAQinformatizacion7085`. El cuerpo contiene la dirección de este centro (preferida) y la del otro centro (alternativa):
 
 ~~~json
 {
   "action": "receive",
   "data": {
+    "primary_center_ip": "192.168.1.10",
+    "secondary_center_ip": "192.168.1.11",
     "server_control_ip": "192.168.1.10"
   }
 }
 ~~~
 
-El cliente valida que server_control_ip sea una dirección IPv4. Cada petición válida sobrescribe el valor anterior en:
+En este contrato, `primary_center_ip` significa **dirección preferida**, no autoridad única. Cada DesktopKioskCenter distribuye su propia IP como preferida y la IP del centro vinculado como alternativa. Así, los kioscos gestionados desde cualquiera de los dos centros intentan primero el equipo que tienen más cerca y mantienen la dirección del otro como respaldo de conectividad.
 
-**%APPDATA%\DesktopKiosk\settings.ini**
+`secondary_center_ip` es opcional; cuando se envía vacío, se elimina cualquier dirección alternativa anterior. `server_control_ip` se mantiene como alias heredado de la dirección preferida para que instalaciones de DesktopKiosk anteriores puedan seguir conectándose.
 
-Si el directorio o el archivo no existen, se crean. El valor se guarda bajo la sección [network] y la clave server_control_ip:
+Las direcciones se guardan en **%APPDATA%\\DesktopKiosk\\settings.ini**:
 
 ~~~ini
 [network]
+primary_center_ip=192.168.1.10
+secondary_center_ip=192.168.1.11
 server_control_ip=192.168.1.10
 ~~~
 
-Cada recepción válida que se guarda correctamente genera un diálogo de confirmación en WebView2, incluso si la IP recibida es igual a la que ya estaba configurada. Una respuesta 202 Accepted confirma que el valor se guardó. Un JSON o una IP inválidos producen 400 Bad Request; un fallo al escribir el archivo produce 500 Internal Server Error; un token incorrecto produce 401 Unauthorized.
+El campo histórico opcional `cluster_epoch` puede venir en el payload de versiones anteriores del Centro. El cliente actualizado lo ignora: ambos centros emparejados son escritores locales y no existe una autoridad de escritura que deba validarse por generación. Las direcciones se validan como IPv4; las direcciones inválidas producen 400 Bad Request, un fallo al escribir el archivo produce 500 Internal Server Error y un token incorrecto produce 401 Unauthorized.
 
 Ejemplo desde PowerShell:
 
@@ -141,7 +145,11 @@ $headers = @{
 }
 $body = @{
     action = "receive"
-    data = @{ server_control_ip = "192.168.1.10" }
+    data = @{
+        primary_center_ip = "192.168.1.10"
+        secondary_center_ip = "192.168.1.11"
+        server_control_ip = "192.168.1.10"
+    }
 } | ConvertTo-Json -Depth 3
 
 Invoke-RestMethod -Method POST -Uri "http://127.0.0.1:7085/api/kiosk/receive" -Headers $headers -Body $body
@@ -158,11 +166,23 @@ api_token=UAQinformatizacion7085
 
 El token es común para todas las instalaciones de esta versión y no debe considerarse un secreto fuerte. El instalador debe limitar el puerto 7085 en el Firewall de Windows a los equipos autorizados.
 
+## Comunicación con dos DesktopKioskCenter
+
+El cliente admite dos direcciones independientes: una preferida y otra alternativa. No las interpreta como principal y réplica, no solicita promociones y no usa una generación de autoridad. Los dos DesktopKioskCenter emparejados pueden guardar registros localmente; la sincronización entre centros es responsabilidad de DesktopKioskCenter.
+
+Para login y registros, DesktopKiosk intenta primero la dirección preferida y solo recurre a la alternativa si no pudo completar el envío de la petición HTTP al primer centro. Si el envío completo terminó pero se perdió la respuesta, el resultado queda **sin confirmar**: el cliente no repite esa mutación en el otro Centro porque el primero podría haber guardado el registro. Informa que se debe comprobar el resultado antes de volver a registrar. Cualquier respuesta HTTP completa, incluso un error 4xx o 5xx, es final y no provoca un segundo POST.
+
+Las consultas GET de catálogos y los heartbeats son operaciones repetibles. Si no se obtiene una respuesta válida del centro preferido, el cliente puede consultarlas también en el alternativo. El heartbeat se ejecuta en segundo plano. Los fallos temporales no cambian las direcciones guardadas ni promueven un nodo.
+
+Las direcciones se distribuyen desde **Equipos > Enviar direcciones de los centros a todas las PCs** o desde el editor del kiosco. En cada Centro, la dirección local se envía como preferida y la del centro vinculado como alternativa. El cliente conserva `server_control_ip` como clave heredada en `settings.ini`.
+
+Los límites exactos de espera y las reglas de reintento están detallados en [Tiempo de espera y reintentos entre centros](#tiempo-de-espera-y-reintentos-entre-centros).
+
 ## Comunicación con DesktopKioskCenter
 
-El inicio de sesión y los registros no pasan por un endpoint HTTP adicional de DesktopKiosk. El JavaScript de WebView2 envía una solicitud mediante `window.chrome.webview.postMessage`; C++ lee `[network] server_control_ip` de `%APPDATA%\DesktopKiosk\settings.ini`, ejecuta la petición HTTP al servidor central y publica la respuesta de vuelta por el mismo canal WebView2. No se añade una ruta HTTP local para las solicitudes de login o registro.
+El inicio de sesión y los registros no pasan por un endpoint HTTP adicional de DesktopKiosk. El JavaScript de WebView2 envía una solicitud mediante `window.chrome.webview.postMessage`; C++ lee `[network] primary_center_ip` y `[network] secondary_center_ip` de `%APPDATA%\\DesktopKiosk\\settings.ini`, con fallback a `[network] server_control_ip` para instalaciones heredadas. Ejecuta la petición HTTP al centro preferido o, cuando es seguro, al alternativo y publica la respuesta de vuelta por el mismo canal WebView2. No se añade una ruta HTTP local para las solicitudes de login o registro.
 
-DesktopKiosk envía un heartbeat mediante `POST /api/v1/health` cada segundo, desde un hilo en segundo plano y con un timeout breve para no bloquear la interfaz. El estado enviado es `1` cuando el kiosco está disponible, `2` cuando hay una sesión activa y `3` cuando esa sesión supera 180 segundos sin teclado o mouse. `time_string` contiene el tiempo transcurrido de la sesión en formato `HH:MM:SS`. El cliente no envía su IP en el JSON: el centro identifica el equipo mediante la IP de origen de la conexión. El estado `0` (Sin conexión) lo asigna el centro cuando pasan 4 segundos sin recibir heartbeats. Las operaciones de login y registro se envían directamente a sus rutas funcionales, sin una petición GET de health previa. La interfaz mantiene un timeout de 20 segundos para esas operaciones. La API central actual no requiere un token Bearer para estas rutas; DesktopKiosk envía el encabezado `X-Kiosk-Name`.
+DesktopKiosk envía un heartbeat mediante `POST /api/v1/health` cada segundo, desde un hilo en segundo plano y con un timeout breve para no bloquear la interfaz. El estado enviado es `1` cuando el kiosco está disponible, `2` cuando hay una sesión activa y `3` cuando esa sesión supera 180 segundos sin teclado o mouse. `time_string` contiene el tiempo transcurrido de la sesión en formato `HH:MM:SS`. El cliente no envía su IP en el JSON: el centro identifica el equipo mediante la IP de origen de la conexión. El estado `0` (Sin conexión) lo asigna el centro cuando pasan 4 segundos sin recibir heartbeats. Las operaciones de login y registro se envían directamente a sus rutas funcionales, sin una petición GET de health previa. El timeout total de WebView2 para una operación que usa dos centros es de 28 segundos. La API central actual no requiere un token Bearer para estas rutas; DesktopKiosk envía el encabezado `X-Kiosk-Name`.
 
 Rutas de la API central implementadas en `DesktopKioskCenter/api_server.py`:
 
@@ -193,8 +213,10 @@ La API devuelve `unlocked` y `message`. DesktopKiosk desbloquea el kiosco cuando
 
 Errores de conectividad:
 
-- Si no hay una IP IPv4 válida en `[network] server_control_ip`, C++ comunica: `Este cliente no conoce el servidor central, contacte con el administrador de este equipo`.
-- Si la operación de login o registro no obtiene respuesta dentro del timeout o el servidor central deja de responder, C++ comunica: `No se encontro el servidor central, contacte con el administrador de este equipo`.
+- Si no hay una dirección IPv4 válida en `primary_center_ip`, `secondary_center_ip` ni en la clave heredada `server_control_ip`, C++ comunica que el cliente no conoce el servidor central.
+- Si no se puede establecer conexión con ninguno de los centros, el cliente informa que no fue posible conectar con los centros configurados.
+- Si un login o registro se envió por completo al primer Centro pero no se recibió una respuesta completa, C++ comunica que la solicitud quedó **sin confirmar**. No envía el mismo POST al otro Centro, porque el primero pudo haber guardado la operación. Se debe comprobar el registro en DesktopKioskCenter antes de repetirlo.
+- Las consultas GET de catálogos y los heartbeats sí pueden probar la dirección alternativa cuando el Centro preferido no devuelve una respuesta válida.
 
 Las alertas se renderizan con `showAlertModal()`; no se utiliza `alert()` nativo de WebView2.
 
@@ -223,3 +245,12 @@ Las acciones válidas son exactamente `shutdown-pc` y `restart-pc`. Una solicitu
 ## Menú del administrador
 
 En la pantalla de inicio de sesión, el usuario `%admin7085%` con contraseña `.%admin7085%` abre el diálogo modal de administrador en lugar de desbloquear automáticamente. El diálogo ofrece `Desbloquear` y `Cerrar Kiosko`; el segundo solicita confirmación antes de cerrar el cliente.
+
+
+## Tiempo de espera y reintentos entre centros
+
+- Dirección preferida: hasta **19 segundos** para completar la solicitud y recibir respuesta.
+- Dirección alternativa: hasta **6 segundos**, cuando el intento preferido no se pudo completar de forma segura o cuando se trata de una operación repetible.
+- Timeout total de la espera en WebView2: **28 segundos**.
+- Login y registro no se reenvían después de que el POST completo haya sido enviado. Si se pierde la confirmación, el resultado queda indeterminado y requiere verificación antes de repetir la operación.
+- Las consultas GET de catálogos y el heartbeat son repetibles; pueden continuar en el Centro alternativo si no reciben una respuesta válida del preferido.

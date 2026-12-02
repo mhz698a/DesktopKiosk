@@ -38,6 +38,7 @@ constexpr char kDefaultBindAddress[] = "0.0.0.0";
 constexpr DWORD kSocketTimeoutMs = 5000;
 constexpr size_t kMaxQueuedClients = 128;
 constexpr size_t kWorkerCount = 16;
+std::mutex g_centerSettingsMutex;
 
 std::string GetEnvironmentValue(const char* name)
 {
@@ -149,9 +150,12 @@ bool IsValidIPv4(const std::string& address)
     return !address.empty() && InetPtonA(AF_INET, address.c_str(), &parsedAddress) == 1;
 }
 
-bool SaveServerControlIp(const std::string& ipAddress)
+
+bool SaveServerControlIps(
+    const std::string& primaryIp,
+    const std::string& secondaryIp)
 {
-    // APPDATA ya apunta a AppData\Roaming para el usuario actual.
+    // APPDATA ya apunta a AppData\\Roaming para el usuario actual.
     const DWORD requiredSize = GetEnvironmentVariableW(L"APPDATA", nullptr, 0);
     if (requiredSize == 0)
         return false;
@@ -162,12 +166,10 @@ bool SaveServerControlIp(const std::string& ipAddress)
         appDataPath.data(),
         requiredSize
     );
-
     if (copiedSize == 0 || copiedSize >= requiredSize)
         return false;
 
     appDataPath.resize(copiedSize);
-
     const std::filesystem::path settingsDirectory =
         std::filesystem::path(appDataPath) / L"DesktopKiosk";
 
@@ -177,14 +179,20 @@ bool SaveServerControlIp(const std::string& ipAddress)
         return false;
 
     const std::filesystem::path settingsFile = settingsDirectory / L"settings.ini";
-    const std::wstring wideIpAddress(ipAddress.begin(), ipAddress.end());
+    const std::wstring widePrimary(primaryIp.begin(), primaryIp.end());
+    const std::wstring wideSecondary(secondaryIp.begin(), secondaryIp.end());
 
-    return WritePrivateProfileStringW(
-        L"network",
-        L"server_control_ip",
-        wideIpAddress.c_str(),
-        settingsFile.c_str()
+    const bool primarySaved = WritePrivateProfileStringW(
+        L"network", L"primary_center_ip", widePrimary.c_str(), settingsFile.c_str()
     ) != FALSE;
+    const bool secondarySaved = WritePrivateProfileStringW(
+        L"network", L"secondary_center_ip", wideSecondary.c_str(), settingsFile.c_str()
+    ) != FALSE;
+    // Keep the old key aligned with the primary address for older binaries.
+    const bool legacySaved = WritePrivateProfileStringW(
+        L"network", L"server_control_ip", widePrimary.c_str(), settingsFile.c_str()
+    ) != FALSE;
+    return primarySaved && secondarySaved && legacySaved;
 }
 
 
@@ -498,28 +506,41 @@ public:
             }
 
             const QJsonObject data = message.value(QStringLiteral("data")).toObject();
-            const QJsonValue ipValue = data.value(QStringLiteral("server_control_ip"));
-            const std::string serverControlIp = ipValue.isString()
-                ? ipValue.toString().trimmed().toStdString()
+            QJsonValue primaryValue = data.value(QStringLiteral("primary_center_ip"));
+            if (!primaryValue.isString())
+                primaryValue = data.value(QStringLiteral("server_control_ip"));
+            const QJsonValue secondaryValue = data.value(QStringLiteral("secondary_center_ip"));
+            // cluster_epoch is intentionally ignored: both paired centers are
+            // active writers, so the kiosk must not enforce single-writer authority.
+            const std::string primaryIp = primaryValue.isString()
+                ? primaryValue.toString().trimmed().toStdString()
+                : std::string{};
+            const std::string secondaryIp = secondaryValue.isString()
+                ? secondaryValue.toString().trimmed().toStdString()
                 : std::string{};
 
-            if (!IsValidIPv4(serverControlIp))
+            if (!IsValidIPv4(primaryIp)
+                || (!secondaryIp.empty() && !IsValidIPv4(secondaryIp))
+                || (!secondaryIp.empty() && secondaryIp == primaryIp))
             {
-                SendResponse(client, BuildResponse(400, "Bad Request", R"({"error":"invalid_server_control_ip"})"));
+                SendResponse(client, BuildResponse(400, "Bad Request", R"({"error":"invalid_center_addresses"})"));
                 closesocket(client);
                 return;
             }
 
-            if (!SaveServerControlIp(serverControlIp))
             {
-                SendResponse(client, BuildResponse(500, "Internal Server Error", R"({"error":"settings_write_failed"})"));
-                closesocket(client);
-                return;
+                std::lock_guard<std::mutex> settingsLock(g_centerSettingsMutex);
+                if (!SaveServerControlIps(primaryIp, secondaryIp))
+                {
+                    SendResponse(client, BuildResponse(500, "Internal Server Error", R"({"error":"settings_write_failed"})"));
+                    closesocket(client);
+                    return;
+                }
             }
 
             const std::string responseBody =
-                "{\"status\":\"accepted\",\"action\":\"receive\",\"server_control_ip\":\""
-                + serverControlIp + "\"}";
+                "{\"status\":\"accepted\",\"action\":\"receive\",\"primary_center_ip\":\""
+                + primaryIp + "\",\"secondary_center_ip\":\"" + secondaryIp + "\"}";
             SendResponse(client, BuildResponse(202, "Accepted", responseBody));
             // Notificar cada recepción guardada, incluso si la IP es idéntica a la anterior.
             if (handler)
