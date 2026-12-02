@@ -528,3 +528,8 @@ input[type="password"]::-webkit-credentials-auto-fill-button {
     color: rgba(1, 9, 30, 0.85);
     cursor: default;
 }
+
+/* Campos condicionados por categoría y configuración del Centro. */
+[hidden] {
+    display: none !important;
+}
