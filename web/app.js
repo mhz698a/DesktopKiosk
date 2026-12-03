@@ -37,30 +37,8 @@ function resetToLoginTab() {
 
     loginPanel?.classList.add('active');
     loginBtn?.classList.add('active');
+    applyLoginCategory();
 }
-
-document.addEventListener('DOMContentLoaded', () => {
-    const toggleBtn = document.querySelector('.password-toggle-btn');
-    const passwordInput = document.querySelector('.password-input');
-
-    if (toggleBtn && passwordInput) {
-        toggleBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            const isPassword = passwordInput.type === 'password';
-            
-            // Cambia el tipo de input
-            passwordInput.type = isPassword ? 'text' : 'password';
-            
-            // Alterna la clase en el botón para los SVGs
-            toggleBtn.classList.toggle('is-visible', isPassword);
-            
-            // Opcional: Actualiza el lector de pantalla para accesibilidad
-            toggleBtn.setAttribute('aria-label', isPassword ? 'Ocultar contraseña' : 'Mostrar contraseña');
-        });
-    } else {
-        console.warn('No se encontró el botón de contraseña o el input en el DOM.');
-    }
-});
 
 document.addEventListener('DOMContentLoaded', () => {
     const clockBtn = document.getElementById('clock');
@@ -129,87 +107,70 @@ document.addEventListener("DOMContentLoaded", () => {
 
 const unlock_buttons = document.querySelectorAll('.unlock');
 
-unlock_buttons.forEach(boton => {
-    boton.addEventListener('click', async (evento) => {
-        // 1. Verificación de información completa
-        if (!validarPanelActivo()) {
-            return;
-        }
-
-        // 2. Preparación de los datos según el panel activo
+unlock_buttons.forEach(button => {
+    button.addEventListener('click', async () => {
+        if (!validarPanelActivo()) return;
         const activePanel = document.querySelector('.tab-panel.active');
-        const panelId = activePanel.id;
-        
-        const inputs = activePanel.querySelectorAll('input, select');
-        const formData = {};
+        if (!activePanel) return;
 
-        inputs.forEach((input, index) => {
+        const panelId = activePanel.id;
+        const formData = {};
+        activePanel.querySelectorAll('input, select').forEach((input, index) => {
             const key = input.id || input.name || `campo_${index}`;
             formData[key] = input.value.trim();
         });
 
-        // Comprobar credenciales de control y validación de contraseña en inicio de sesión
-        if (panelId === 'login-panel') {
-            const usuario = formData.usuario || Object.values(formData)[0];
-            const password = formData['Contraseña'] || Object.values(formData)[1];
+        if (panelId === "login-panel") {
+            const category = document.querySelector(".login-category-tab.active")?.dataset.category || "";
+            let identifier = "";
+            let email = "";
+            if (category === "alumnos_uaq") {
+                identifier = formData["login-expediente"] || "";
+                email = formData["login-student-email"] || "";
+            } else if (category === "personal_uaq") {
+                identifier = formData["login-employee-number"] || "";
+                email = formData["login-staff-email"] || "";
+            } else if (category === "publico_general") {
+                identifier = formData["login-public-email"] || "";
+                email = identifier;
+                formData.nombres = formData["login-public-nombres"] || "";
+                formData.apellidos = formData["login-public-apellidos"] || "";
+            } else {
+                await showAlertModal("Selecciona tu categoría de usuario.");
+                return;
+            }
 
-            // Comandos especiales de administración
-            if (usuario === '%admin7085%' && password === '.%admin7085%') {
+            if (category !== "publico_general" && identifier === "%admin7085%") {
                 resetToLoginTab();
                 showAdminMenu();
                 return;
             }
-
-            if (usuario === '%end7085%' && password === '.%end7085%') {
+            if (category !== "publico_general" && identifier === "%end7085%") {
                 await showAlertModal("Has Cerrado este Kiosko");
-                sendLogWebview({
-                    action: "close",
-                    data: formData
-                });
+                sendLogWebview({ action: "close" });
                 return;
             }
 
-            // La contraseña sigue la misma regla para correo, expediente y número de empleado.
-            const passwordEsperada = '.' + usuario;
-            if (password !== passwordEsperada) {
-                await showAlertModal(`La contraseña debe ser un punto seguido de tu correo electrónico, expediente o número de empleado (por ejemplo: ${passwordEsperada}).`);
-                return;
-            }
+            formData.categoria = category;
+            formData.identificador = identifier;
+            formData.email = email;
         }
 
         let actionType = "unlock";
-        if (panelId === 'login-panel') actionType = "unlock_login";
-        else if (panelId === 'internos-panel') actionType = "registro_alumno";
-        else if (panelId === 'personal-panel') actionType = "registro_personal";
-        else if (panelId === 'externos-panel') actionType = "registro_externo";
+        if (panelId === "login-panel") actionType = "unlock_login";
+        else if (panelId === "internos-panel") actionType = "registro_alumno";
+        else if (panelId === "personal-panel") actionType = "registro_personal";
+        else if (panelId === "externos-panel") actionType = "registro_externo";
 
         const serverResponse = await sendCentralRequest(actionType, formData);
-        if (!serverResponse) {
-            // Mantener la pestaña y todos los datos ingresados ante errores.
-            return;
-        }
-
+        if (!serverResponse) return;
         if (actionType === "unlock_login") {
             await showAlertModal(
                 serverResponse.message || "Sesión iniciada correctamente."
             );
-
-            // Solo un login aceptado por la API central permite desbloquear el kiosco.
-            resetToLoginTab();
-            sendLogWebview({
-                action: "unlock",
-                data: formData
-            });
-            return;
         }
-
-        // El servidor central confirma que el registro se guardó correctamente.
-        // Desbloquear el kiosco de inmediato, sin exigir un segundo inicio de sesión.
         resetToLoginTab();
-        sendLogWebview({
-            action: "unlock",
-            data: formData
-        });
+        sendLogWebview({ action: "unlock", data: formData });
     });
 });
 
@@ -253,8 +214,20 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    // Sustituye el catálogo local por el catálogo vigente guardado en el Centro.
+    // La visibilidad del correo institucional depende de la configuración del Centro.
+    loadKioskSettings();
+    window.addEventListener("focus", loadKioskSettings);
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") loadKioskSettings();
+    });
+    window.setInterval(loadKioskSettings, 15000);
     loadFacultyCatalog();
+    document.querySelectorAll(".login-category-tab").forEach(tab => {
+        tab.addEventListener("click", () => {
+            applyLoginCategory(tab.dataset.category);
+        });
+    });
+    applyLoginCategory();
 });
 
 const DEFAULT_EXTERNAL_USER_TYPES = [
@@ -375,6 +348,11 @@ function validarPanelActivo() {
     inputs.forEach(input => {
         // Si el elemento o su contenedor están ocultos (display: none), se omite de la validación
         if (input.offsetParent === null) {
+            input.classList.remove('error');
+            return;
+        }
+
+        if (input.dataset.optional === "true" && !input.value.trim()) {
             input.classList.remove('error');
             return;
         }
@@ -656,6 +634,64 @@ async function sendCentralApiRequest(method, path, payload = {}, options = {}) {
         status: response.status,
         data: apiResponse
     };
+}
+
+function applyLoginCategory(nextCategory = null) {
+    const tabs = Array.from(document.querySelectorAll(".login-category-tab"));
+    const selectedTab = nextCategory
+        ? tabs.find(tab => tab.dataset.category === nextCategory)
+        : tabs.find(tab => tab.classList.contains("active")) || tabs[0];
+
+    if (!selectedTab) return;
+
+    const category = selectedTab.dataset.category;
+    const groups = {
+        alumnos_uaq: "login-student-fields",
+        personal_uaq: "login-staff-fields",
+        publico_general: "login-public-fields"
+    };
+
+    tabs.forEach(tab => {
+        const selected = tab === selectedTab;
+        tab.classList.toggle("active", selected);
+        tab.setAttribute("aria-selected", selected ? "true" : "false");
+    });
+
+    Object.entries(groups).forEach(([key, id]) => {
+        const panel = document.getElementById(id);
+        if (panel) panel.hidden = key !== category;
+    });
+}
+
+let kioskSettingsRefreshInFlight = null;
+
+async function loadKioskSettings() {
+    if (kioskSettingsRefreshInFlight) {
+        return kioskSettingsRefreshInFlight;
+    }
+
+    kioskSettingsRefreshInFlight = (async () => {
+        const response = await sendCentralApiRequest(
+            "GET", "/api/v1/kiosk-settings", {}, { silent: true }
+        );
+        if (!response || !response.data) return;
+
+        const configuredValue = response.data.show_institutional_email;
+        const normalizedValue = String(configuredValue ?? "").trim().toLowerCase();
+        const show = configuredValue === true
+            || configuredValue === 1
+            || ["1", "true", "yes"].includes(normalizedValue);
+
+        document.querySelectorAll(".institutional-email-group").forEach(group => {
+            group.hidden = !show;
+        });
+    })();
+
+    try {
+        await kioskSettingsRefreshInFlight;
+    } finally {
+        kioskSettingsRefreshInFlight = null;
+    }
 }
 
 async function loadExternalUserCatalog() {

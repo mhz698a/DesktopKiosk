@@ -114,12 +114,13 @@ WebView2 desde NuGet y compila el instalador con Inno Setup.
 
 La aplicación inicializa un kiosco en pantalla completa y muestra una interfaz web localizada en la carpeta `web/`. Desde ahí, el usuario puede:
 
-- iniciar sesión con correo electrónico, expediente o número de empleado
-- utilizar el inicio de sesión una vez que el operador haya creado la cuenta en DesktopKioskCenter
+- iniciar sesión seleccionando Alumnos UAQ, Docentes/Administrativos UAQ o Público General
+- utilizar expediente, clave de empleado o datos personales según la categoría
+- omitir la contraseña; el Centro valida los datos de la categoría y el registro
+- utilizar los comandos administrativos locales en cualquiera de las dos categorías UAQ
 - interactuar con el sistema mediante la API central
-- usar el menú de administración según las credenciales locales
 
-El procedimiento de acceso, el formato de contraseña, el bloqueo por inactividad y los avisos de conexión están descritos en el [Manual de usuario](docs/MANUAL_USUARIO.md). En esta rama, las pestañas de registro del kiosco están ocultas; las altas de cuentas se realizan desde DesktopKioskCenter.
+El procedimiento de acceso, los datos por categoría, los comandos administrativos, el bloqueo por inactividad y los avisos de conexión están descritos en el [Manual de usuario](docs/MANUAL_USUARIO.md). Las altas de cuentas se realizan desde DesktopKioskCenter.
 
 Cuando Windows inicia sesión, la tarea programada abre DesktopKiosk y muestra un diálogo Qt con una cuenta regresiva de 45 segundos antes de inicializar WebView2. Este comportamiento solo se activa mediante el argumento reservado de la tarea; al abrir DesktopKiosk manualmente, el inicio es inmediato.
 

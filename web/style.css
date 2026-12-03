@@ -528,3 +528,85 @@ input[type="password"]::-webkit-credentials-auto-fill-button {
     color: rgba(1, 9, 30, 0.85);
     cursor: default;
 }
+
+/* Campos condicionados por categoría y configuración del Centro. */
+[hidden] {
+    display: none !important;
+}
+
+
+/* Selector visible de categoría en la pantalla de inicio de sesión. */
+.login-category-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 6px;
+    width: 100%;
+    margin-bottom: 8px;
+}
+
+.login-category-tab {
+    min-width: 0;
+    min-height: 48px;
+    padding: 8px 6px;
+    border: 1px solid rgba(37, 99, 235, 0.45);
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.78);
+    color: #1e293b;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.25;
+    white-space: normal;
+    overflow-wrap: break-word; /* Evita que el texto invada el botón vecino */
+}
+
+.login-category-tab:hover {
+    background: #dbeafe;
+    color: #1e40af;
+}
+
+.login-category-tab.active {
+    border-color: #2563eb;
+    background: #2563eb;
+    color: #ffffff;
+    box-shadow: 0 2px 7px rgba(37, 99, 235, 0.22);
+}
+
+#login-panel {
+    max-width: 460px; /* Antes heredaba 400px de .tab-panel */
+    height: 350px;
+    min-height: 320px;
+    max-height: min(520px, calc(100vh - 210px));
+    justify-content: flex-start;
+    overflow-y: auto;
+    padding: 0 4px 6px;
+}
+
+#login-panel h1 {
+    margin: 0 0 4px;
+}
+
+@media (max-width: 520px) {
+    .login-category-tabs {
+        gap: 4px;
+    }
+
+    .login-category-tab {
+        padding: 8px 4px;
+        font-size: 11px;
+    }
+}
+
+#login-student-fields,
+#login-staff-fields,
+#login-public-fields {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+#login-panel .form-group {
+    max-width: 400px;
+    margin: 0 auto;
+}
